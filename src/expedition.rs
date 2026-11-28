@@ -1373,7 +1373,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock after epoch")
             .as_nanos();
-        let player_id = format!("exp-delete-race-{nonce}");
+        let player_id = nonce.to_string();
 
         crate::profile::create_test_player(pool.clone(), &player_id, "Expedition Deletion")
             .await
