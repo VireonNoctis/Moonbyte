@@ -3,7 +3,9 @@
 
 use crate::{
     Data, Error,
-    game::{GameKind, GamePhase, SessionDataInventory},
+    game::{
+        GameKind, GamePhase, GameRuntimeError, MAX_PRIVATE_EXPORT_BYTES, SessionDataInventory,
+    },
 };
 use poise::serenity_prelude::{CreateAttachment, CreateMessage};
 
@@ -171,16 +173,20 @@ pub async fn privacy_data(ctx: Context<'_>) -> Result<(), Error> {
     send_private(ctx, privacy_data_message(inventory)).await
 }
 
-const MAX_PRIVATE_EXPORT_BYTES: usize = 8 * 1024 * 1024;
-
 #[poise::command(prefix_command, slash_command, rename = "privacy-export")]
 pub async fn privacy_export(ctx: Context<'_>) -> Result<(), Error> {
     let player_id = ctx.author().id.to_string();
-    let export = ctx
-        .data()
-        .games()
-        .export_data_for_player(&player_id)
-        .await?;
+    let export = match ctx.data().games().export_data_for_player(&player_id).await {
+        Ok(export) => export,
+        Err(GameRuntimeError::ExportTooLarge) => {
+            return send_private(
+                ctx,
+                "Your retained-session export is too large for one private Discord attachment. No partial export was sent; contact the bot operator for help.".to_owned(),
+            )
+            .await;
+        }
+        Err(error) => return Err(Box::new(error)),
+    };
     let bytes = serde_json::to_vec_pretty(&export)?;
 
     if bytes.len() > MAX_PRIVATE_EXPORT_BYTES {

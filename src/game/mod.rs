@@ -9,5 +9,6 @@ mod runtime;
 pub use engine::{GameAction, GameError, MoveDirection};
 pub use model::{GameDefinition, GameKind, GamePhase, GameSession, SessionSnapshot};
 pub use runtime::{
-    GameRuntime, GameRuntimeError, SessionDataExport, SessionDataExportRecord, SessionDataInventory,
+    GameRuntime, GameRuntimeError, MAX_PRIVATE_EXPORT_BYTES, SessionDataExport,
+    SessionDataExportRecord, SessionDataInventory,
 };

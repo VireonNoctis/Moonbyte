@@ -8,6 +8,8 @@ use super::{
     model::{GameKind, GameSession, SessionSnapshot},
 };
 
+pub const MAX_PRIVATE_EXPORT_BYTES: usize = 8 * 1024 * 1024;
+
 /// Database-backed session operations. Each mutation is committed atomically
 /// before the Discord adapter sends a response.
 #[derive(Clone)]
@@ -52,6 +54,7 @@ pub enum GameRuntimeError {
     Database(sqlx::Error),
     Serialization(serde_json::Error),
     UnsupportedStateVersion(i16),
+    ExportTooLarge,
 }
 
 impl fmt::Display for GameRuntimeError {
@@ -68,6 +71,9 @@ impl fmt::Display for GameRuntimeError {
                     "Stored game state version {version} is not supported."
                 )
             }
+            Self::ExportTooLarge => {
+                formatter.write_str("The retained session export is too large to prepare safely.")
+            }
         }
     }
 }
@@ -78,7 +84,7 @@ impl std::error::Error for GameRuntimeError {
             Self::Domain(error) => Some(error),
             Self::Database(error) => Some(error),
             Self::Serialization(error) => Some(error),
-            Self::UnsupportedStateVersion(_) => None,
+            Self::UnsupportedStateVersion(_) | Self::ExportTooLarge => None,
         }
     }
 }
@@ -128,16 +134,54 @@ impl GameRuntime {
         &self,
         player_id: &str,
     ) -> Result<SessionDataExport, GameRuntimeError> {
-        let stored: Vec<(i16, String, String, String, String)> = sqlx::query_as(
-            "SELECT state_version, session_state::text, created_at::text, updated_at::text, expires_at::text \
-             FROM game_sessions \
-             WHERE expires_at > now() \
-               AND (session_state -> 'players') @> jsonb_build_array($1::text) \
-             ORDER BY created_at ASC, session_id ASC",
+        self.export_data_for_player_with_limit(player_id, MAX_PRIVATE_EXPORT_BYTES)
+            .await
+    }
+
+    async fn export_data_for_player_with_limit(
+        &self,
+        player_id: &str,
+        max_bytes: usize,
+    ) -> Result<SessionDataExport, GameRuntimeError> {
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .execute(&mut *transaction)
+            .await?;
+
+        // Estimate the complete pretty-printed export before loading session rows.
+        // jsonb_pretty uses deeper indentation than serde_json, and the per-record
+        // allowance covers export metadata and wrapper formatting.
+        let estimated_bytes: i64 = sqlx::query_scalar(
+            r#"SELECT 128 + COALESCE(SUM(
+                   octet_length(jsonb_pretty(session_state))
+                   + octet_length(created_at::text)
+                   + octet_length(updated_at::text)
+                   + octet_length(expires_at::text)
+                   + 512
+               ), 0)
+               FROM game_sessions
+               WHERE expires_at > now()
+                 AND (session_state -> 'players') @> jsonb_build_array($1::text)"#,
         )
         .bind(player_id)
-        .fetch_all(&self.pool)
+        .fetch_one(&mut *transaction)
         .await?;
+
+        if estimated_bytes > max_bytes as i64 {
+            return Err(GameRuntimeError::ExportTooLarge);
+        }
+
+        let stored: Vec<(i16, String, String, String, String)> = sqlx::query_as(
+            r#"SELECT state_version, session_state::text, created_at::text, updated_at::text, expires_at::text
+               FROM game_sessions
+               WHERE expires_at > now()
+                 AND (session_state -> 'players') @> jsonb_build_array($1::text)
+               ORDER BY created_at ASC, session_id ASC"#,
+        )
+        .bind(player_id)
+        .fetch_all(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
 
         let mut sessions = Vec::with_capacity(stored.len());
         for (state_version, state_json, created_at, updated_at, expires_at) in stored {
@@ -520,6 +564,19 @@ mod tests {
         assert_eq!(inventory.active_sessions, 1);
         assert_eq!(inventory.finished_sessions, 1);
         assert_eq!(inventory.total_sessions(), 2);
+    }
+
+    #[tokio::test]
+    async fn privacy_export_rejects_oversized_estimates_before_loading_records() {
+        let runtime = runtime().await;
+        let player = format!("privacy-export-limit-{}", std::process::id());
+        runtime
+            .start(GameKind::MemoryMatch, &player, None)
+            .await
+            .expect("create retained session");
+
+        let result = runtime.export_data_for_player_with_limit(&player, 1).await;
+        assert!(matches!(result, Err(GameRuntimeError::ExportTooLarge)));
     }
 
     #[tokio::test]
