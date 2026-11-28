@@ -3,9 +3,7 @@
 
 use crate::{
     Data, Error,
-    game::{
-        GameKind, GamePhase, GameRuntimeError, MAX_PRIVATE_EXPORT_BYTES, SessionDataInventory,
-    },
+    game::{GameKind, GamePhase, GameRuntimeError, MAX_PRIVATE_EXPORT_BYTES, SessionDataInventory},
 };
 use poise::serenity_prelude::{CreateAttachment, CreateMessage};
 
