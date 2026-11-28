@@ -15,7 +15,7 @@
 - [x] Numbered Discord board controls for Tic-tac-toe, Connect Four and Memory Match, routed through the authoritative GameRuntime.
 - [x] Player profiles/preferences, versioned policy consent, private data inventory, version 12 export and confirmed deletion; export uses a repeatable-read snapshot and deletion-race coverage is deterministic.
 - [x] Completed results, aggregate statistics, five achievements and the earned-only Moonbits ledger.
-- [x] Sixteen Tavern destinations, including the Satchel, Postcard Wall and Workshop.
+- [x] Seventeen Tavern destinations, including the Satchel, Postcard Wall and Workshop.
 - [x] Five-location Atlas, direct-neighbour travel, private Chronicle pages and five account-bound postcards.
 - [x] Two fixed materials earned through authored Atlas discoveries, with migration backfill.
 - [x] One deterministic crafting recipe with atomic input consumption, account-bound output provenance and repeat-craft protection.
