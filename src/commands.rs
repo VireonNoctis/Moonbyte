@@ -778,7 +778,6 @@ pub async fn privacy_data(
         inventory.wayfarer_active_days,
         inventory.quest_rotation_records,
         inventory.daily_quest_records,
-        related_records,
         inventory.session_retention
     );
     send_private_title_panel(
@@ -923,7 +922,6 @@ pub async fn privacy_delete(
         deletion.wayfarer_days_removed,
         deletion.quest_rotations_removed,
         deletion.daily_quest_records_removed,
-        removed_records,
         if deletion.consent_record_removed {
             "yes"
         } else {
