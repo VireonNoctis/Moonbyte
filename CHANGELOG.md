@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-29 — Bounded game sessions
+
+- Enforce a maximum of 10 active/waiting game sessions per player in each guild or DM scope. Start/join checks share the existing per-player advisory lock, so concurrent requests cannot overshoot the limit.
+- Completed, ended and expired sessions do not consume capacity; leaving or completing a session releases a slot.
+- Add PostgreSQL regression coverage for scoped limits, completion/leave release, join rejection without lobby mutation, and concurrent starts.
+
 ## 2026-11-07 — Opt-in Guild Project foundation
 
 - Added a server-scoped Lantern Road Survey with Manage Server setup, explicit member join/leave and private aggregate status.

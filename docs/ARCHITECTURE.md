@@ -54,6 +54,8 @@ The checked-in toolchain file is authoritative. CI records the version used by t
 5. Reconstruct state from PostgreSQL after process restart. A session ID is a locator, never an authentication token.
 6. Expire waiting/active sessions after 24 hours without a successful mutation; one central cleanup task removes expired rows. Reads do not refresh expiry.
 
+Start and join acquire the per-player advisory transaction lock before checking capacity. A player may hold at most 10 active or waiting sessions per guild or DM scope; completed, ended and expired sessions do not consume a slot. The lock prevents concurrent starts or joins from overshooting the limit.
+
 Expedition runs have their own durable state machine and checkpoint history. Unlike ordinary game sessions, a paused Expedition has no attendance deadline and is not removed for inactivity.
 
 ## PostgreSQL and consistency

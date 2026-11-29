@@ -5,7 +5,7 @@
 ## Source foundations implemented to date
 
 - [x] Rust/Tokio/Serenity/Poise application, validated environment configuration and PostgreSQL/SQLx persistence.
-- [x] Ordered migrations, durable JSONB game sessions, row-locked mutations, restart recovery and 24-hour inactive-session retention.
+- [x] Ordered migrations, durable JSONB game sessions, row-locked mutations, restart recovery, 24-hour inactive-session retention and a serialized 10-session per-player/per-scope active cap.
 - [x] Shared prefix/slash command handlers, configurable guild prefixes and optional command-channel restriction.
 - [x] Reusable Discord title-panel presentation with optional slash `title` fields and prefix title text across Craft, Tavern, Games, player overviews, inventory/collection, Atlas/Chronicle, Quests and active-session views; Expedition catalogue/status views reuse the standard panel and board embeds retain canonical game titles.
 - [x] Slash autocomplete dropdowns for recipes, games, Atlas locations, finite Quest/Rivalry/Expedition actions and profile visibility; recipe labels show their output and ingredients while values remain canonical IDs.

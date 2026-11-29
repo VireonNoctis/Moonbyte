@@ -11,7 +11,7 @@ Moonbyte is a standalone, Discord-first gaming bot built in Rust. Its world comb
 This repository contains Rust/Tokio/Serenity/Poise source and PostgreSQL persistence work. It is not a registered or deployed Discord bot application.
 
 - Four playable games: Tic-tac-toe, Connect Four, Memory Match and Word Scramble.
-- Durable sessions, transactional moves, restart recovery and 24-hour inactive-session retention.
+- Durable sessions, transactional moves, restart recovery, 24-hour inactive-session retention and a 10-session per-player/per-scope active cap.
 - A private Player Card that brings together live game results, achievements, Wayfarer/Companion progress, Rivalry counts, Chronicle/collection and Vault status.
 - An earned-only Moonbits ledger: a fixed first-completion milestone per game type, with no purchase, transfer or wagering features.
 - A 17-destination Tavern Wayfinder, including the Satchel, Postcard Wall and Wayfarer Workshop.

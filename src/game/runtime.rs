@@ -98,6 +98,7 @@ impl GameRuntime {
         let mut transaction = self.pool.begin().await?;
         lock_player(&mut transaction, player_id).await?;
         require_current_player(&mut transaction, player_id).await?;
+        ensure_active_session_capacity(&mut transaction, player_id, guild_id).await?;
         let sequence: i64 = sqlx::query_scalar("SELECT nextval('moonbyte_session_id_seq')")
             .fetch_one(&mut *transaction)
             .await?;
@@ -138,6 +139,7 @@ impl GameRuntime {
         require_current_player(&mut transaction, player_id).await?;
         let mut session = load_for_update(&mut transaction, session_id).await?;
         session.join(player_id, guild_id)?;
+        ensure_active_session_capacity(&mut transaction, player_id, guild_id).await?;
         persist_locked(&mut transaction, &session).await?;
         transaction.commit().await?;
         Ok(session.snapshot())
@@ -336,6 +338,31 @@ async fn require_current_player(
     .await?;
     if !current_consent || !profile_exists {
         return Err(GameRuntimeError::PlayerNotReady);
+    }
+    Ok(())
+}
+
+const MAX_ACTIVE_SESSIONS_PER_PLAYER: i64 = 10;
+
+async fn ensure_active_session_capacity(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+    guild_id: Option<&str>,
+) -> Result<(), GameRuntimeError> {
+    let active_sessions: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM game_sessions \
+         WHERE expires_at > now() \
+           AND phase IN ('waiting for players', 'active') \
+           AND guild_id IS NOT DISTINCT FROM $2 \
+           AND (session_state -> 'players') @> jsonb_build_array($1::text)",
+    )
+    .bind(player_id)
+    .bind(guild_id)
+    .fetch_one(&mut **transaction)
+    .await?;
+
+    if active_sessions >= MAX_ACTIVE_SESSIONS_PER_PLAYER {
+        return Err(GameError::SessionLimitReached.into());
     }
     Ok(())
 }
@@ -748,9 +775,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn active_session_listing_is_limited_to_ten_results() {
+    async fn active_session_listing_returns_all_sessions_within_capacity() {
         let runtime = runtime().await;
-        for _ in 0..12 {
+        for _ in 0..10 {
             runtime
                 .start(
                     GameKind::MemoryMatch,
@@ -958,4 +985,142 @@ mod tests {
             Err(GameRuntimeError::UnsupportedStateVersion(42))
         ));
     }
+
+    #[tokio::test]
+    async fn active_session_capacity_is_scoped_and_released_after_completion_or_leave() {
+        let runtime = runtime().await;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let player = format!("cap-{nonce}");
+        let guild = format!("guild-{nonce}");
+        let other_guild = format!("other-{nonce}");
+
+        let completed = runtime
+            .start(GameKind::WordScramble, &player, Some(&guild))
+            .await
+            .expect("start the first session");
+        let mut sessions = Vec::new();
+        for _ in 0..9 {
+            sessions.push(
+                runtime
+                    .start(GameKind::MemoryMatch, &player, Some(&guild))
+                    .await
+                    .expect("start within active-session capacity"),
+            );
+        }
+
+        assert!(matches!(
+            runtime
+                .start(GameKind::MemoryMatch, &player, Some(&guild))
+                .await,
+            Err(GameRuntimeError::Domain(GameError::SessionLimitReached))
+        ));
+
+        runtime
+            .act(&completed.id, &player, Some(&guild), "orbit")
+            .await
+            .expect("completing a session releases one slot");
+        runtime
+            .start(GameKind::MemoryMatch, &player, Some(&guild))
+            .await
+            .expect("start after completion releases a slot");
+
+        runtime
+            .leave(&sessions[0].id, &player, Some(&guild))
+            .await
+            .expect("leaving a session releases another slot");
+        runtime
+            .start(GameKind::MemoryMatch, &player, Some(&guild))
+            .await
+            .expect("start after leaving releases a slot");
+
+        runtime
+            .start(GameKind::MemoryMatch, &player, Some(&other_guild))
+            .await
+            .expect("capacity is independent per guild");
+        runtime
+            .start(GameKind::MemoryMatch, &player, None)
+            .await
+            .expect("DM sessions have their own capacity scope");
+    }
+
+    #[tokio::test]
+    async fn joining_respects_the_joiners_active_session_capacity() {
+        let runtime = runtime().await;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let guest = format!("guest-{nonce}");
+        let owner = format!("owner-{nonce}");
+        let guild = format!("guild-{nonce}");
+
+        for _ in 0..10 {
+            runtime
+                .start(GameKind::MemoryMatch, &guest, Some(&guild))
+                .await
+                .expect("fill guest active-session capacity");
+        }
+
+        let lobby = runtime
+            .start(GameKind::TicTacToe, &owner, Some(&guild))
+            .await
+            .expect("create waiting lobby");
+        assert!(matches!(
+            runtime.join(&lobby.id, &guest, Some(&guild)).await,
+            Err(GameRuntimeError::Domain(GameError::SessionLimitReached))
+        ));
+
+        let unchanged = runtime
+            .get(&lobby.id, &owner, Some(&guild))
+            .await
+            .expect("read lobby after rejected join");
+        assert_eq!(unchanged.phase, GamePhase::WaitingForPlayers);
+        assert_eq!(unchanged.players.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn concurrent_starts_cannot_exceed_active_session_capacity() {
+        let runtime = runtime().await;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let player = format!("p-{nonce}");
+        let guild = format!("g-{nonce}");
+        let mut starts = Vec::new();
+
+        for _ in 0..12 {
+            let runtime = runtime.clone();
+            let player = player.clone();
+            let guild = guild.clone();
+            starts.push(tokio::spawn(async move {
+                runtime
+                    .start(GameKind::MemoryMatch, &player, Some(&guild))
+                    .await
+            }));
+        }
+
+        let mut started = 0;
+        let mut limited = 0;
+        for task in starts {
+            match task.await.expect("join session-start task") {
+                Ok(_) => started += 1,
+                Err(GameRuntimeError::Domain(GameError::SessionLimitReached)) => limited += 1,
+                Err(error) => panic!("unexpected session-start error: {error}"),
+            }
+        }
+
+        assert_eq!(started, 10);
+        assert_eq!(limited, 2);
+        let active = runtime
+            .list_active_for_player(&player, Some(&guild))
+            .await
+            .expect("list sessions after concurrent starts");
+        assert_eq!(active.len(), 10);
+    }
+
+
 }
