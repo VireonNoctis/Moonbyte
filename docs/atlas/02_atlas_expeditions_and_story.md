@@ -4,7 +4,7 @@
 
 Each card is a distinct proposal with a stable graph identity, a player loop, state and ownership boundaries, Discord-native interaction surfaces, privacy rules, acceptance tests and explicit cross-system links.
 
-**First implementation cut:** [Expedition Foundation v1](../EXPEDITION_FOUNDATION.md) narrows this volume to one authored Lantern Road route, durable versioned checkpoints, solo/consenting-party progression, and explicit Atlas, Chronicle, Wayfarer and privacy hand-offs. It is a roadmap specification only; none of the 40 volume proposals become live merely through documentation.
+**Implemented first slice:** The live Expedition behavior is documented in the [Implementation Map — Tavern and world](../IMPLEMENTATION.md#tavern-and-world) and [Command Reference — World, Puzzle Vaults and Expeditions](../COMMANDS.md#world-puzzle-vaults-and-expeditions). It now includes versioned Lantern Road and Glasswater Crossing routes, durable checkpoints, solo/consenting-party progression, and explicit Atlas, Chronicle, Wayfarer, Guild Project and privacy hand-offs. The remaining 40 volume proposals stay proposed until implemented and tested.
 
 
 ## Wayfarer Thread integration contract — v4.0

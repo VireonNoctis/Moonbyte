@@ -8,7 +8,7 @@
 
 ## Source of truth
 
-- [Moonbyte Final Vision v4.0](../MOONBYTE_FINAL_VISION.md) is the product-level authority and supersedes earlier vision drafts.
+- [Moonbyte Final Vision](../MOONBYTE_FINAL_VISION.md) is the product-level authority and supersedes earlier vision drafts.
 - [Integration Contracts](./INTEGRATION_CONTRACTS.md) defines event ownership, schemas, idempotency and the Wayfarer Thread.
 - The ten volumes below remain the detailed specifications for 400 ideas across 40 domains. Each volume has its own concrete cross-domain hand-off contract.
 
@@ -91,11 +91,13 @@ The graph uses explicit relationship types such as `hosts`, `routes_to`, `feeds`
 
 ## Implemented vertical-slice links
 
-The initial Tavern home and Wayfinder are implemented in [Tavern and Wayfinder](../TAVERN.md). Its eleven live destinations include the Common Tables, player profile, game record, earned-only ledger, achievement gallery, initial Atlas, private Chronicle, daily Quest Board, Wayfarer Thread, Companion Journal and private Rivalry Hall.
+The current player-facing behavior is documented in the [Implementation Map](../IMPLEMENTATION.md) and [Command Reference](../COMMANDS.md). The Tavern Wayfinder has **17 registered destinations**, including the player card, Arcade, Atlas, Chronicle, Quest Board, Wayfarer, Companion, Rivalry Hall, Expeditions, Satchel, Postcard Wall, Workshop, Puzzle Vault and Seasonal Almanac.
 
-The Atlas first slice is implemented in [Atlas starter map](../ATLAS.md): five authored locations, reciprocal direct-route connections, personal current-location state, persistent discoveries and bounded travel commands. First-time discoveries also unlock one private lore page in [The Chronicle](../CHRONICLE.md), with existing players backfilled and page records included in export/deletion. This does **not** mark the full Atlas domain as complete. The remaining Atlas concepts in Volume II, along with Expeditions, authored story-quest networks, community maps and narrative routes, remain proposals. The separate fixed-catalogue daily quest board is part of the implemented Wayfarer slice.
+The five-location Atlas and its reciprocal direct-route graph are part of the [Tavern and world implementation](../IMPLEMENTATION.md#tavern-and-world). First discoveries persist in the player's world state and unlock a private Chronicle fragment plus an account-bound postcard; the two authored discovery materials are granted only at their defined locations. The source transaction commits the discovery, Chronicle and inventory effects together. These player-owned records are covered by the [Privacy Policy](../PRIVACY.md).
 
-The player foundation, completed-game statistics, achievements, Moonbits ledger and Wayfarer records are described in [Player Profiles](../PLAYER_PROFILES.md) and [Wayfarer](../WAYFARER.md). The World Loom graph remains a design contract for every node that has not shipped with its own ownership, persistence, permissions, privacy handling and acceptance tests.
+The live Expedition slice has two versioned routes, Lantern Road and Glasswater Crossing. Both support solo play or an explicitly joined same-server party of up to four, durable checkpoints, pause/resume/leave, Atlas and Chronicle hand-offs, and participant-scoped export/deletion. Mosslight Resonance is the first private solo Puzzle Vault, with three authored chambers, resumable save stones and one fixed account-bound keepsake.
+
+The player foundation, completed-game statistics, achievements, earned-only Moonbits, Wayfarer objectives and cumulative journey days, companion milestones, mutual-consent rivalries, Player Card, Guild Project and Seasonal Almanac are described in the [Implementation Map](../IMPLEMENTATION.md) and [Command Reference](../COMMANDS.md). The World Loom graph remains a design contract for every node that has not shipped with its own ownership, persistence, permissions, privacy handling and acceptance tests.
 
 ## How to use this atlas
 
@@ -107,21 +109,20 @@ The player foundation, completed-game statistics, achievements, Moonbits ledger 
 - When a node changes, update both its volume card and graph record in the same commit.
 - Do not represent all concepts as approved catalogue games; this is a wider product-system map, not a release promise.
 
-## Recommended first connected vertical slice
+## Current implementation and next slices
 
-The current next implementation cut for the Atlas/Expedition branch is [Expedition Foundation v1](../EXPEDITION_FOUNDATION.md). It deliberately starts with one verified route through the existing five-location Atlas before expanding into the full Expedition, Quest and Vault catalogue.
+The first connected Discord-native player slices now exist and are tracked in the [Implementation Map](../IMPLEMENTATION.md). They include:
 
-1. Shared session and player identity contract.
-2. Tavern home with the Wayfinder and Common Tables.
-3. One polished mini-game and one small cooperative puzzle.
-4. PostgreSQL-backed progress, idempotent rewards and a privacy-complete profile slice.
-5. Personal Archive and a fixed-reward Puzzle Vault.
-6. Known-resource crafting with provenance.
-7. Fixed-price Bazaar listings only after ledger, escrow and double-spend tests.
-8. Guild projects and server-scoped controls after isolation tests.
+1. Four playable games on one durable, PostgreSQL-backed session runtime.
+2. Versioned Terms/Privacy consent, private Player Card, statistics, achievements, earned-only Moonbits and export/deletion.
+3. A five-location Atlas with private Chronicle discoveries and account-bound collection provenance.
+4. Two persistent solo/group Expedition routes with explicit participation and privacy-complete hand-offs.
+5. Mosslight Resonance, a fixed-reward solo Puzzle Vault with resumable checkpoints.
+6. Deterministic account-bound crafting from authored Atlas materials.
+7. An opt-in, same-guild Lantern Road Survey with anonymous, idempotent contributions.
+8. Optional Wayfarer objectives, cumulative journey milestones and a read-only Seasonal Almanac.
 
-This sequence proves the core connections before the catalogue becomes large. The breadth of this atlas is a direction map, not permission to skip quality gates.
-
+The remaining proposals are not a release checklist. Choose future slices only when they have a clear player benefit, one owning domain, a safe persistence and privacy contract, and observable acceptance tests. Keep the existing Discord-only boundary and PostgreSQL transaction model; do not introduce disconnected systems merely to increase catalogue coverage.
 
 ## Expansion II — the world beyond the first loop
 
