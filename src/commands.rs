@@ -3955,7 +3955,10 @@ mod tests {
             "Expedition participation",
             "actor links in retained Expedition history are anonymised",
         ] {
-            assert!(message.contains(category), "missing deletion disclosure: {category}");
+            assert!(
+                message.contains(category),
+                "missing deletion disclosure: {category}"
+            );
         }
         assert!(!message.contains(".history"));
         assert!(message.chars().count() <= 4096);
