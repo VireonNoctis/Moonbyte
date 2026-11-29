@@ -706,6 +706,14 @@ pub async fn privacy_data(
     let player_id = ctx.author().id.to_string();
     let prefix = escape_user_text(&ctx.data().command_prefix(ctx.guild_id()));
     let inventory = ctx.data().profiles().inventory(&player_id).await?;
+    let related_records = render_record_counts(&[
+        ("Rivalry records", inventory.rivalry_records),
+        ("Expedition participations", inventory.expedition_run_records),
+        ("Expedition checkpoints", inventory.expedition_checkpoint_records),
+        ("Puzzle Vault runs", inventory.vault_run_records),
+        ("Puzzle Vault save stones", inventory.vault_checkpoint_records),
+        ("Guild Project memberships", inventory.guild_project_membership_records),
+    ]);
     let message = format!(
         "**Your Moonbyte data inventory**\n\n\
          Profile record: {}\n\
@@ -723,7 +731,7 @@ pub async fn privacy_data(
          Wayfarer active days: {}\n\
          Daily quest rotations: {}\n\
          Daily quest records: {}\n\
-         Rivalry records: {}\nExpedition participations: {}\nExpedition checkpoints: {}\nPuzzle Vault runs: {}\nPuzzle Vault save stones: {}\\nGuild Project memberships: {}\n\n\
+         {related_records}\n\
          {}\n\n\
          Use `{prefix}privacy_export` to receive a JSON copy, or `{prefix}privacy_delete` to begin \
          the two-step deletion flow. This inventory covers the current PostgreSQL schema.",
@@ -758,12 +766,7 @@ pub async fn privacy_data(
         inventory.wayfarer_active_days,
         inventory.quest_rotation_records,
         inventory.daily_quest_records,
-        inventory.rivalry_records,
-        inventory.expedition_run_records,
-        inventory.expedition_checkpoint_records,
-        inventory.vault_run_records,
-        inventory.vault_checkpoint_records,
-        inventory.guild_project_membership_records,
+        related_records,
         inventory.session_retention
     );
     send_private_title_panel(
@@ -829,6 +832,17 @@ pub async fn privacy_delete(
     };
     let player_id = ctx.author().id.to_string();
     let deletion = ctx.data().profiles().delete_account(&player_id).await?;
+    let removed_records = render_record_counts(&[
+        ("Rivalry records removed", deletion.rivalry_records_removed),
+        ("Expedition participations removed", deletion.expedition_participations_removed),
+        ("Expedition runs transferred to a new host", deletion.expedition_runs_host_transferred),
+        ("Expedition runs cancelled", deletion.expedition_runs_cancelled),
+        ("Empty Expedition runs removed", deletion.expedition_runs_removed),
+        ("Puzzle Vault runs removed", deletion.vault_runs_removed),
+        ("Puzzle Vault save stones removed", deletion.vault_checkpoints_removed),
+        ("Guild Project memberships removed", deletion.guild_project_memberships_removed),
+        ("Expedition actor links anonymised", deletion.expedition_checkpoint_actors_anonymized),
+    ]);
     let receipt = format!(
         "**Moonbyte deletion completed**\n\n\
          Profile record removed: {}\n\
@@ -845,7 +859,7 @@ pub async fn privacy_delete(
          Wayfarer activity days removed: {}\n\
          Daily quest rotations removed: {}\n\
          Daily quest records removed: {}\n\
-         Rivalry records removed: {}\nExpedition participations removed: {}\nExpedition runs transferred to a new host: {}\nExpedition runs cancelled: {}\nEmpty Expedition runs removed: {}\nPuzzle Vault runs removed: {}\nPuzzle Vault save stones removed: {}\\nGuild Project memberships removed: {}\\nExpedition actor links anonymised: {}\n\
+         {removed_records}\n\
          Policy acceptance record removed: {}\n\n\
          This confirms deletion from the current Moonbyte PostgreSQL tables only. \
          It cannot delete Discord messages, Discord account data, or copies retained \
@@ -876,15 +890,7 @@ pub async fn privacy_delete(
         deletion.wayfarer_days_removed,
         deletion.quest_rotations_removed,
         deletion.daily_quest_records_removed,
-        deletion.rivalry_records_removed,
-        deletion.expedition_participations_removed,
-        deletion.expedition_runs_host_transferred,
-        deletion.expedition_runs_cancelled,
-        deletion.expedition_runs_removed,
-        deletion.vault_runs_removed,
-        deletion.vault_checkpoints_removed,
-        deletion.guild_project_memberships_removed,
-        deletion.expedition_checkpoint_actors_anonymized,
+        removed_records,
         if deletion.consent_record_removed {
             "yes"
         } else {
@@ -3308,6 +3314,14 @@ fn edit_distance(left: &str, right: &str) -> usize {
     previous[right.len()]
 }
 
+fn render_record_counts<T: std::fmt::Display>(records: &[(&str, T)]) -> String {
+    records
+        .iter()
+        .map(|(label, count)| format!("{label}: {count}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 async fn send_private(ctx: Context<'_>, content: impl Into<String>) -> Result<(), Error> {
     let content = content.into();
     if ctx.guild_id().is_some() {
@@ -3862,6 +3876,28 @@ mod tests {
         assert!(parse_prefix_update(Some("channel")).is_err());
         assert!(parse_prefix_update(Some("channel not-a-channel")).is_err());
         assert!(parse_prefix_update(Some("reset extra")).is_err());
+    }
+
+    #[test]
+    fn privacy_record_counts_render_as_separate_lines() {
+        let inventory = super::render_record_counts(&[
+            ("Puzzle Vault save stones", 2_i64),
+            ("Guild Project memberships", 3_i64),
+        ]);
+        assert_eq!(
+            inventory,
+            "Puzzle Vault save stones: 2\nGuild Project memberships: 3"
+        );
+
+        let deletion = super::render_record_counts(&[
+            ("Puzzle Vault save stones removed", 2_u64),
+            ("Guild Project memberships removed", 3_u64),
+            ("Expedition actor links anonymised", 4_u64),
+        ]);
+        assert_eq!(
+            deletion,
+            "Puzzle Vault save stones removed: 2\nGuild Project memberships removed: 3\nExpedition actor links anonymised: 4"
+        );
     }
 
     #[test]
