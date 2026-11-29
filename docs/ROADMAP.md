@@ -82,3 +82,15 @@ A source implementation is not a release. The project becomes launch-ready only 
 - Driftglass #50 remains a focused macOS observer output-safety fix. Its current head has no attached CI run/status; the earlier workflow results inspected during the initial audit were on an older SHA and do not verify `d7eefcf`.
 
 **Next:** verify CI on the updated Moonbyte head; continue the full command/session/transaction audit, and inspect Driftglass capture, schema, comparison and report workflows beyond the current macOS fix.
+
+
+### 2026-11-29 — Day 1 follow-up
+
+- Fixed the current-head `cargo fmt --check` failure in `src/commands.rs` with rustfmt-equivalent formatting only. Commit: `c1af6a3f92611212e56aef2f541b063bf8d5ca22`.
+- Current-head CI [run 46247996976](https://github.com/VireonNoctis/Moonbyte/actions/runs/46247996976) passed: repository validation, Python validator tests, Rust formatting, **116 PostgreSQL-backed tests**, backup/restore round-trip, and Clippy with warnings denied.
+- Rechecked the historical literal-\\n documentation finding. The affected current files no longer contain malformed literal sequences; the remaining escaped sequence in this roadmap is explanatory prose about the old defect.
+- Confirmed the source Tavern catalogue contains 17 destinations and corrected the PR description to match.
+- Updated the PR verification section to identify the passing current-head workflow and preserve the pre-launch limitations.
+- Current verified source head: `c1af6a3f92611212e56aef2f541b063bf8d5ca22`. Discord registration, live gateway tests, production PostgreSQL provisioning, encrypted off-host backups and production monitoring remain external gates.
+
+**Next:** continue the independent audit of every player-owned writer, deletion/export coverage, guild isolation, game runtime recovery and cross-system idempotency.
