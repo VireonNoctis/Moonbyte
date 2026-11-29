@@ -67,3 +67,18 @@
 A feature is complete only when its owning Rust module controls state transitions; migrations are ordered; actions are validated and idempotent; concurrency and recovery are tested; Discord UX has accessible labels and text fallback; privacy inventory/export/deletion is complete; and all canonical docs agree with code.
 
 A source implementation is not a release. The project becomes launch-ready only after the Discord application, deployment secrets, PostgreSQL operations, recovery process and live Discord acceptance checks are configured.
+
+
+## Engineering execution journal
+
+### 2026-11-29 — Day 1 audit
+
+- Verified the existing pull requests remain open and target `main`: Driftglass #50 is on `test/macos-event-output-cleanup-2026-11-28` at `d7eefcfbd6e3a6fc42972b0073a7b27731f48e5d`; Moonbyte #3 is on `feat/player-foundation-privacy-ecosystem` at `a169fc491a602ad5beeb7c0403ab549180fd1049`. No PR was merged and no branch/history was rewritten.
+- Re-read the central engineering instructions and both repository-level `AGENTS.md` files. Inspected Moonbyte's current README, Final Vision, Implementation Map, Architecture, Commands, Game Catalogue, Fairness, Privacy, Operations, Roadmap, Atlas index and Wayfarer integration contract. The former `docs/GAME_RUNTIME.md` and `docs/ECONOMY_AND_VAULTS.md` are deleted on this PR branch; the live runtime and economy boundaries are now described in the Implementation Map, Architecture and Fairness documents.
+- Audited the account-deletion boundary across profile creation, consent acceptance, game sessions, Atlas, inventory, Expeditions and Guild Project membership. Guild Project membership has a cascading profile foreign key; no production constraint was weakened.
+- Fixed a user-visible formatting defect in `src/commands.rs`: privacy inventory and deletion receipts emitted literal `\\n` text around Guild Project membership and Expedition actor-link counts. Consolidated related counts through a newline-joining helper and added `privacy_record_counts_render_as_separate_lines`.
+- Commit: `a169fc491a602ad5beeb7c0403ab549180fd1049` — `fix(commands): render privacy record counts on separate lines`.
+- Verification: the new source was fetched back from the PR branch and checked for the old literal separators and the new regression test. No Actions run/status was attached to this exact head at the time of inspection. The last inspected passing repository-validation workflow (`46184070694`) was on the prior Moonbyte head; it does not verify this commit. No local Cargo/PostgreSQL environment is exposed through the repository connector.
+- Driftglass #50 remains a focused macOS observer output-safety fix. Its current head has no attached CI run/status; the earlier workflow results inspected during the initial audit were on an older SHA and do not verify `d7eefcf`.
+
+**Next:** verify CI on the updated Moonbyte head; continue the full command/session/transaction audit, and inspect Driftglass capture, schema, comparison and report workflows beyond the current macOS fix.
