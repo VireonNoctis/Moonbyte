@@ -682,10 +682,12 @@ pub async fn privacy(ctx: Context<'_>) -> Result<(), Error> {
     );
     ctx.send(
         poise::CreateReply::new()
-            .content(format!(
-                "{} The complete Privacy Policy is attached. Please review it before accepting.",
-                render_privacy_overview(&prefix)
-            ))
+            .content("The complete Privacy Policy is attached. Please review it before accepting.")
+            .embed(
+                CreateEmbed::new()
+                    .title("Moonbyte privacy")
+                    .description(render_privacy_overview(&prefix)),
+            )
             .attachment(attachment)
             .ephemeral(true),
     )
@@ -3666,7 +3668,13 @@ Atlas discoveries grant account-bound keepsakes and fixed materials with recorde
 Player profiles store a Discord user ID, display name, optional bio, private-by-default \
 visibility and two preference flags. Use `.privacy_data` to inspect your current records, \
 `.privacy_export` to receive a private JSON export, and `.privacy_delete` to begin confirmed \
-deletion. Profile and privacy responses are sent by DM when invoked in a server.\n\n\
+deletion. Profile and personal privacy-data/export/deletion responses are sent privately: slash responses are ephemeral and guild-prefix details are delivered by DM.\n\n\
+Gameplay commands (.play, .join, .action, .leave) post boards or results in the invoking \\
+channel. In a server, members who can view that channel can see those responses and may \\
+see the command invocation itself; use a DM for solo play that should not appear in a shared \\
+channel. Session inspection and listings (.session, .sessions, .history) are private: slash \\
+responses are ephemeral, guild-prefix details are sent by DM, and failed DMs never fall back \\
+to a public response.\n\n\
 Deletion removes the profile, per-game statistics, achievements, Moonbits wallet/ledger records, \
 Atlas location/discovery records, private Chronicle fragments, postcards, fixed materials, crafted keepsakes and their provenance, Puzzle Vault runs and solved chamber checkpoints, your Expedition participation, and every session/result snapshot containing your ID from the current PostgreSQL schema. It can end shared sessions. It cannot delete \
 Discord's own messages, Discord account data, other participants' copies, or backups outside \
@@ -3869,6 +3877,16 @@ mod tests {
         assert!(message.contains("`mb!privacy_export`"));
         assert!(message.contains("`mb!privacy_delete`"));
         assert!(!message.contains("`.privacy_data`"));
+    }
+
+    #[test]
+    fn privacy_overview_discloses_channel_visibility_and_private_session_reads() {
+        let message = render_privacy_overview(".");
+        assert!(message.contains("post boards or results in the invoking"));
+        assert!(message.contains("Use a DM for solo play"));
+        assert!(message.contains("slash responses are ephemeral"));
+        assert!(message.contains("failed DMs never fall back"));
+        assert!(message.chars().count() <= 4096);
     }
 
     #[test]

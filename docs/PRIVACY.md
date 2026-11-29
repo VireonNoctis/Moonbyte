@@ -1,10 +1,10 @@
 # Moonbyte Privacy Policy and Data Practices
 
 - Policy owner: Moonbyte maintainers.
-- Version: 1.0.0.
-- Status note: initial pre-launch policy baseline. Review again after the Discord application, hosting provider, database provider and operational logging configuration are selected.
+- Version: 1.0.1.
+- Status note: pre-launch policy. Version 1.0.1 clarifies Discord channel visibility; review again after the Discord application, hosting provider, database provider and operational logging configuration are selected.
 - Source status: this repository contains pre-launch Rust/PostgreSQL implementation work for the runtime, games, profiles, Atlas/Chronicle, five account-bound postcards, two fixed Atlas materials, one deterministic recipe, Wayfarer, Expedition and Mosslight Resonance Puzzle Vault foundations. No Discord bot application has been registered or deployed. The current player-owned schema has private data inventory, version 12 JSON export and confirmed deletion coverage, including opt-in Guild Project memberships.
-- Last updated: 2026-11-07.
+- Last updated: 2026-11-29.
 - Review this document against the actual code, deployment, schema, logs, and service providers before public launch.
 
 ## 1. Our stance
@@ -70,6 +70,8 @@ The persisted profile fields are the Discord user ID, display name, optional bio
 Discord sends interaction data to the bot so it can process commands and game actions.
 
 - Prefix commands require Discord's Message Content privileged intent. When enabled, the bot parses prefix and arguments in memory.
+- In a guild, `.play`, `.join`, `.action`, and `.leave` post game boards or results in the invoking channel. Members who can view that channel can see those responses and may see the command invocation itself. Use a DM for solo play that should not appear in a shared server channel.
+- `.session`, `.sessions`, and `.history` keep player-specific session details private: slash responses are ephemeral, guild-prefix details are delivered by DM with only a generic channel notice, and DM-prefix responses stay in the existing private channel. A failed DM never falls back to posting session details publicly.
 - Slash commands deliver structured interaction payloads.
 - A game input such as a guess, quiz answer, or move may be stored as part of active game state when necessary to validate or resume that game. Mosslight Resonance is deliberately different: accepted answers are compared in memory, and only correct room IDs and timestamps are saved.
 - Raw messages must not be retained as a general-purpose transcript or analytics stream.

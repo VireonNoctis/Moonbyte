@@ -82,14 +82,18 @@ The first project requires two opted-in checkpoint events from active same-serve
 | Prefix | Slash | Purpose |
 |---|---|---|
 | `.games [title]` | `/games title:` | Browse the four playable games and their controls. |
-| `.play <game>` | `/play game:` | Game choice autocomplete shows the available games and player mode; starts a solo game or two-player lobby. |
-| `.join <session>` | `/join` | Join an open two-player lobby in the same server. |
+| `.play <game>` | `/play game:` | Game choice autocomplete shows the available games and player mode; starts a solo game or two-player lobby, subject to the 10 active-session cap per player per guild/DM scope. |
+| `.join <session>` | `/join` | Join an open two-player lobby in the same server, subject to the same per-player cap. |
 | `.action <session> <input>` | `/action` | Submit a validated move or answer. |
 | `.session <session>` | `/session` | Inspect a session you participate in. |
 | `.sessions [title]` | `/sessions title:` | List up to ten recent active sessions in the current server or DM scope. |
 | `.leave <session>` | `/leave` | End a session you participate in. |
 
 Current action formats: Tic-tac-toe uses 1-based `row,column`; Connect Four uses a 1-based column from 1–7; Memory Match uses a 1-based position from 1–8; Word Scramble accepts an answer. The first three games also expose numbered Discord buttons, with text commands retained as a fallback. Game state remains server-authoritative and stored in PostgreSQL.
+
+Each player may hold at most 10 active or waiting sessions per guild or DM scope. Completed, ended and expired sessions do not count; leaving a session releases a slot. Starts and joins are serialized under a per-player PostgreSQL advisory lock, so concurrent requests cannot exceed the limit.
+
+Gameplay commands (`.play`, `.join`, `.action`, `.leave`) post boards or results in the invoking channel. In a guild, members with access to that channel can see those responses and may see the command invocation itself. Use a DM for solo play that should not appear in a shared server channel. Session inspection and listing remain private as described above.
 
 ## Prefix configuration
 

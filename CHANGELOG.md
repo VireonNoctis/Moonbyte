@@ -1,10 +1,16 @@
 # Changelog
 
-## 2026-11-29 — Bounded game sessions
+## 2026-11-29 — Session limits and privacy clarity
 
 - Enforce a maximum of 10 active/waiting game sessions per player in each guild or DM scope. Start/join checks share the existing per-player advisory lock, so concurrent requests cannot overshoot the limit.
 - Completed, ended and expired sessions do not consume capacity; leaving or completing a session releases a slot.
 - Add PostgreSQL regression coverage for scoped limits, completion/leave release, join rejection without lobby mutation, and concurrent starts.
+
+## 2026-11-29 — Privacy disclosure and command delivery
+
+- Document that gameplay boards/results are posted in the invoking channel while personal session inspection and listing remain private.
+- Bump the Privacy Policy to v1.0.1 and the consent gate to the matching version so players must accept the updated disclosure.
+- Render the privacy overview in a Discord embed instead of message content; the summary is bounded by the 4,096-character embed-description limit and the full Markdown policy remains attached.
 
 ## 2026-11-07 — Opt-in Guild Project foundation
 
