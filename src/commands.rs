@@ -708,11 +708,23 @@ pub async fn privacy_data(
     let inventory = ctx.data().profiles().inventory(&player_id).await?;
     let related_records = render_record_counts(&[
         ("Rivalry records", inventory.rivalry_records),
-        ("Expedition participations", inventory.expedition_run_records),
-        ("Expedition checkpoints", inventory.expedition_checkpoint_records),
+        (
+            "Expedition participations",
+            inventory.expedition_run_records,
+        ),
+        (
+            "Expedition checkpoints",
+            inventory.expedition_checkpoint_records,
+        ),
         ("Puzzle Vault runs", inventory.vault_run_records),
-        ("Puzzle Vault save stones", inventory.vault_checkpoint_records),
-        ("Guild Project memberships", inventory.guild_project_membership_records),
+        (
+            "Puzzle Vault save stones",
+            inventory.vault_checkpoint_records,
+        ),
+        (
+            "Guild Project memberships",
+            inventory.guild_project_membership_records,
+        ),
     ]);
     let message = format!(
         "**Your Moonbyte data inventory**\n\n\
@@ -834,14 +846,35 @@ pub async fn privacy_delete(
     let deletion = ctx.data().profiles().delete_account(&player_id).await?;
     let removed_records = render_record_counts(&[
         ("Rivalry records removed", deletion.rivalry_records_removed),
-        ("Expedition participations removed", deletion.expedition_participations_removed),
-        ("Expedition runs transferred to a new host", deletion.expedition_runs_host_transferred),
-        ("Expedition runs cancelled", deletion.expedition_runs_cancelled),
-        ("Empty Expedition runs removed", deletion.expedition_runs_removed),
+        (
+            "Expedition participations removed",
+            deletion.expedition_participations_removed,
+        ),
+        (
+            "Expedition runs transferred to a new host",
+            deletion.expedition_runs_host_transferred,
+        ),
+        (
+            "Expedition runs cancelled",
+            deletion.expedition_runs_cancelled,
+        ),
+        (
+            "Empty Expedition runs removed",
+            deletion.expedition_runs_removed,
+        ),
         ("Puzzle Vault runs removed", deletion.vault_runs_removed),
-        ("Puzzle Vault save stones removed", deletion.vault_checkpoints_removed),
-        ("Guild Project memberships removed", deletion.guild_project_memberships_removed),
-        ("Expedition actor links anonymised", deletion.expedition_checkpoint_actors_anonymized),
+        (
+            "Puzzle Vault save stones removed",
+            deletion.vault_checkpoints_removed,
+        ),
+        (
+            "Guild Project memberships removed",
+            deletion.guild_project_memberships_removed,
+        ),
+        (
+            "Expedition actor links anonymised",
+            deletion.expedition_checkpoint_actors_anonymized,
+        ),
     ]);
     let receipt = format!(
         "**Moonbyte deletion completed**\n\n\

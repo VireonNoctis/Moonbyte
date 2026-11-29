@@ -1121,5 +1121,4 @@ mod tests {
             .expect("list sessions after concurrent starts");
         assert_eq!(active.len(), 10);
     }
-
 }
