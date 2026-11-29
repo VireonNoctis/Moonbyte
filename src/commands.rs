@@ -3669,13 +3669,7 @@ Player profiles store a Discord user ID, display name, optional bio, private-by-
 visibility and two preference flags. Use `.privacy_data` to inspect your current records, \
 `.privacy_export` to receive a private JSON export, and `.privacy_delete` to begin confirmed \
 deletion. Profile and personal privacy-data/export/deletion responses are sent privately: slash responses are ephemeral and guild-prefix details are delivered by DM.\n\n\
-Gameplay commands (.play, .join, .action, .leave) post boards or results in the invoking \\
-channel. In a server, members who can view that channel can see those responses and may \\
-see the command invocation itself; use a DM for solo play that should not appear in a shared \\
-channel. Session inspection and listings (.session, .sessions, .history) are private: slash \\
-responses are ephemeral, guild-prefix details are sent by DM, and failed DMs never fall back \\
-to a public response.\n\n\
-Deletion removes the profile, per-game statistics, achievements, Moonbits wallet/ledger records, \
+Gameplay commands (.play, .join, .action, .leave) post boards or results in the invoking channel. In a server, members who can view that channel can see those responses and may see the command invocation itself; use a DM for solo play that should not appear in a shared channel. Session inspection and listings (.session, .sessions, .history) are private: slash responses are ephemeral, guild-prefix details are sent by DM, and failed DMs never fall back to a public response.\n\nDeletion removes the profile, per-game statistics, achievements, Moonbits wallet/ledger records, \
 Atlas location/discovery records, private Chronicle fragments, postcards, fixed materials, crafted keepsakes and their provenance, Puzzle Vault runs and solved chamber checkpoints, your Expedition participation, and every session/result snapshot containing your ID from the current PostgreSQL schema. It can end shared sessions. It cannot delete \
 Discord's own messages, Discord account data, other participants' copies, or backups outside \
 the current database.\n\n\
