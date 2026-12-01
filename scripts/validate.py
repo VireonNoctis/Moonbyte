@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate the template's own configuration without third-party packages."""
+"""Validate repository configuration and security invariants without third-party packages."""
 
 from __future__ import annotations
 
@@ -34,9 +34,26 @@ def validate_json_files() -> list[str]:
     return errors
 
 
-def validate_action_pins() -> list[str]:
+def validate_action_reference(reference: str) -> str | None:
+    """Return an explanation when an external action reference is mutable."""
+    if reference.startswith("./"):
+        return None
+
+    if reference.startswith("docker://"):
+        if not re.fullmatch(
+            r"docker://[^@\s]+@sha256:[0-9a-fA-F]{64}", reference
+        ):
+            return "Docker action image must use a full 64-character SHA-256 digest"
+        return None
+
+    if not re.fullmatch(r"[^@\s]+@[0-9a-fA-F]{40}", reference):
+        return "Action must use a full 40-character commit SHA"
+    return None
+
+
+def validate_action_pins(root: Path = ROOT) -> list[str]:
     errors: list[str] = []
-    workflow_root = ROOT / WORKFLOW_DIR
+    workflow_root = root / WORKFLOW_DIR
 
     if not workflow_root.exists():
         return errors
@@ -45,31 +62,83 @@ def validate_action_pins() -> list[str]:
         try:
             lines = path.read_text(encoding="utf-8").splitlines()
         except (OSError, UnicodeError) as exc:
-            errors.append(f"{path.relative_to(ROOT)}: cannot read workflow ({exc})")
+            errors.append(f"{path.relative_to(root)}: cannot read workflow ({exc})")
             continue
 
         for line_number, line in enumerate(lines, start=1):
             stripped = line.strip()
-            if not stripped.startswith("uses:"):
+            match = re.match(r"^(?:-\s*)?uses:\s*(.*?)\s*$", stripped)
+            if not match:
                 continue
 
-            reference = stripped.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"")
-            if reference.startswith(("./", "docker://")):
-                continue
-
-            if "@" not in reference:
+            reference = match.group(1).split("#", 1)[0].strip().strip("'").strip('"')
+            reason = validate_action_reference(reference)
+            if reason:
                 errors.append(
-                    f"{path.relative_to(ROOT)}:{line_number}: "
-                    f"Action reference is not pinned: {reference}"
+                    f"{path.relative_to(root)}:{line_number}: {reason}: {reference}"
                 )
-                continue
 
-            revision = reference.rsplit("@", 1)[1]
-            if not ACTION_REFERENCE.fullmatch(revision):
-                errors.append(
-                    f"{path.relative_to(ROOT)}:{line_number}: "
-                    f"Action must use a full 40-character commit SHA: {reference}"
-                )
+    return errors
+
+
+
+def validate_visual_catalogue(root: Path = ROOT) -> list[str]:
+    """Ensure the visual catalogue mirrors the implemented Rust game IDs."""
+    visual_root = root / "visual-library"
+    if not visual_root.exists():
+        return []
+
+    model_path = root / "src" / "game" / "model.rs"
+    catalogue_path = visual_root / "src" / "lib" / "catalog.ts"
+
+    try:
+        model_content = model_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return [f"src/game/model.rs: cannot read game definitions ({exc})"]
+
+    try:
+        catalogue_content = catalogue_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        return [f"visual-library/src/lib/catalog.ts: cannot read catalogue ({exc})"]
+
+    rust_ids = re.findall(r'\bid:\s*"([^"]+)"', model_content)
+    catalogue_ids = re.findall(
+        r'^\s*id:\s*"([^"]+)"', catalogue_content, re.MULTILINE
+    )
+    errors: list[str] = []
+
+    if not rust_ids:
+        errors.append("src/game/model.rs: no game IDs found in game definitions")
+    if not catalogue_ids:
+        errors.append("visual-library/src/lib/catalog.ts: no game IDs found")
+
+    rust_duplicates = sorted(
+        {game_id for game_id in rust_ids if rust_ids.count(game_id) > 1}
+    )
+    catalogue_duplicates = sorted(
+        {game_id for game_id in catalogue_ids if catalogue_ids.count(game_id) > 1}
+    )
+    if rust_duplicates:
+        errors.append(
+            f"src/game/model.rs: duplicate game IDs: {', '.join(rust_duplicates)}"
+        )
+    if catalogue_duplicates:
+        errors.append(
+            "visual-library/src/lib/catalog.ts: duplicate game IDs: "
+            + ", ".join(catalogue_duplicates)
+        )
+
+    missing = sorted(set(rust_ids) - set(catalogue_ids))
+    extra = sorted(set(catalogue_ids) - set(rust_ids))
+    if missing:
+        errors.append(
+            "visual-library/src/lib/catalog.ts: missing implemented game IDs: "
+            + ", ".join(missing)
+        )
+    if extra:
+        errors.append(
+            "visual-library/src/lib/catalog.ts: unknown game IDs: " + ", ".join(extra)
+        )
 
     return errors
 
@@ -192,6 +261,7 @@ def validate_atlas() -> list[str]:
 def main() -> int:
     errors = validate_json_files()
     errors.extend(validate_action_pins())
+    errors.extend(validate_visual_catalogue())
     errors.extend(validate_atlas())
 
     if errors:

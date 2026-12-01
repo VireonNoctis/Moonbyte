@@ -1,8 +1,8 @@
 # Moonbyte Privacy Policy and Data Practices
 
 - Policy owner: Moonbyte maintainers.
-- Status: Intended product policy; the first Discord command runtime exists, but persistent profiles and privacy controls are not implemented.
-- Last updated: 2026-10-31.
+- Status: Intended product policy; a limited session-count inventory and retained-session export are implemented, while persistent player profiles and confirmed deletion are not.
+- Last updated: 2026-11-27.
 - Review this document against the actual code, deployment, schema, logs, and service providers before public launch.
 
 ## 1. Our stance
@@ -22,7 +22,7 @@ Our commitments:
 - We keep guild-specific data scoped to the guild that created it.
 - We explain technical limits honestly and do not make unsupported encryption claims.
 
-These are requirements for implementation. The current runtime can answer help, about, ping, and privacy-overview commands, but it does not connect to SQLite or persist profiles, sessions, or game records. The `.privacy` command does not yet provide a data inventory, export, or deletion flow. These limited facts describe this code slice only; the broader commitments must be verified before production release.
+These are requirements for implementation. The current runtime stores active session records in PostgreSQL: session IDs, game IDs, Discord participant IDs, optional guild IDs, game state snapshots, phase, action count and expiry metadata. Sessions are recoverable after process restart and are removed after 24 hours without a successful mutation, subject to the 15-minute cleanup interval. The runtime does not yet persist player profiles, inventories or a separate long-term game-results history. The `.history` command can display up to 10 completed or ended session snapshots to their participants within the existing 24-hour inactivity window. The `.privacy` command provides an overview. `.privacy-data` privately counts non-expired session records for the requesting Discord user across all guild and DM scopes, separating active/waiting from completed/ended records. `.privacy-export` sends the requesting user a private JSON attachment containing all non-expired session snapshots in which they participate, with creation, update, and expiry timestamps. Other participants' Discord IDs are replaced with a neutral label. This is a retained-session export, not a full profile inventory; confirmed deletion remains unavailable. These limited facts describe this code slice only; broader commitments must be verified before production release.
 
 ## 2. Data Moonbyte needs
 
@@ -41,12 +41,16 @@ The planned bot may process or store these categories when the relevant feature 
 
 Moonbyte should not require Lunar account linking, an email address, real name, or separate website account.
 
+The currently persisted session fields are the session reference, game ID, player Discord IDs, optional guild ID, phase, serialised board/game state, action count, short result text and timestamps. They are stored in PostgreSQL JSONB plus indexed metadata columns. Raw Discord message content is not saved as an analytics transcript. Sessions recover after restart and expire after 24 hours without a successful mutation. `.history` reads only the existing participant- and guild-scoped session records; it does not extend retention or create a separate results record.
+
 ## 3. Message and interaction content
 
 Discord sends interaction data to the bot so it can process commands and game actions.
 
 - Prefix commands require Discord's Message Content privileged intent. When enabled, the bot parses prefix and arguments in memory.
 - Slash commands deliver structured interaction payloads.
+- In a guild, `.play`, `.join`, `.action`, and `.leave` post game boards or results in the invoking channel so participants can play together. Members who can view that channel can see those responses and may see the command invocation itself. Use a DM for solo play that should not appear in a shared server channel.
+- `.session`, `.sessions`, and `.history` keep player-specific session details private: slash responses are ephemeral, guild-prefix details are delivered by DM with only a generic channel notice, and DM-prefix responses stay in the existing private channel. A failed DM never falls back to posting session details publicly.
 - A game input such as a guess, quiz answer, or move may be stored as part of active game state when necessary to validate or resume that game.
 - Raw messages must not be retained as a general-purpose transcript or analytics stream.
 - Logs must not contain raw command bodies, message content, tokens, authorization headers, private export contents, or unnecessary user data.
@@ -56,7 +60,7 @@ Discord independently processes data under its own policies. Moonbyte cannot con
 
 ## 4. Permitted purposes
 
-Data use is limited to delivering commands and games, maintaining active sessions and recovery, saving requested progress and statistics, maintaining guild settings and optional leaderboards, preventing abuse, debugging reliability through minimised diagnostics, and fulfilling the player's own export/deletion request.
+Data use is limited to delivering commands and games, maintaining sessions and recovery, showing recent finished sessions to their participants, saving requested progress and statistics, maintaining guild settings and optional leaderboards, preventing abuse, debugging reliability through minimised diagnostics, and fulfilling the player's own export/deletion request.
 
 We do not use this data for ad targeting, data brokerage, profiling unrelated to gameplay, or AI model training.
 
@@ -89,17 +93,18 @@ These are implementation targets. Before launch, maintainers must configure and 
 
 ## 7. Privacy command and user controls
 
-The planned .privacy prefix command and /privacy slash command provide:
+The .privacy prefix and /privacy slash commands provide:
 
 | Command | Purpose |
 | --- | --- |
 | .privacy | Read a short privacy summary and open controls. |
-| .privacy data | Show categories of data currently associated with the requesting user. |
-| .privacy export | Request a copy of the user's stored profile and game data. |
+| .privacy-data | **Implemented (limited):** privately count the requester's non-expired session records across all guild and DM scopes. It does not expose record contents. |
+| .privacy-export | **Implemented (limited):** privately send a JSON export of non-expired session snapshots across all scopes. Other participants' Discord IDs are anonymised; exports above 8 MiB are rejected without truncation. |
+| .privacy export | Future full-profile export; the implemented `.privacy-export` command covers retained session snapshots only. |
 | .privacy delete | Begin explicit, confirmed deletion of the user's Moonbyte profile data. |
 | .privacy server | Let an authorised server administrator inspect guild-specific configuration and deletion controls. |
 
-Slash-command subcommands should mirror these actions. User exports must be private and delivered only to the requesting user. If private delivery fails, the bot must not post the export publicly; it should explain the failure and allow a safe retry.
+The current `.privacy-data` inventory is limited to counts from the session table. The `.privacy-export` command exports only session records currently retained by the runtime; player profiles, inventories, and a separate lifetime-results store do not exist yet. Exports include the requester's own participant ID and replace other participants' Discord IDs with a neutral label. User exports are delivered only through an ephemeral slash response or a direct message. If private delivery fails, the bot must not post the export publicly; it posts only a generic retry notice in the originating guild channel. Exports larger than 8 MiB are rejected in full rather than truncated.
 
 ### Deletion flow
 
@@ -141,7 +146,7 @@ Planned safeguards:
 
 **Moonbyte does not claim end-to-end encryption for bot data.** Discord and the Moonbyte process must be able to read and process commands, game actions, and session state to provide the service. The bot therefore cannot truthfully promise that only the user can decrypt all gameplay data.
 
-SQLite does not automatically mean that the database file is encrypted. This project has not selected or implemented database-level encryption. Operators may use full-disk or volume encryption, but that must be configured and verified separately. Do not advertise encryption at rest unless the actual host, database files, backups, and key management have been checked.
+PostgreSQL does not automatically prove that data is encrypted at rest. The project has not selected a production host or independently verified database-volume, backup and key-management encryption. TLS behavior depends on the configured connection URL and server. Do not advertise encryption at rest or end-to-end encryption unless the actual deployment, backups and key management have been checked.
 
 ## 10. Safety and community
 
