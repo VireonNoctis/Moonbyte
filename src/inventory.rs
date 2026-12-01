@@ -628,11 +628,7 @@ mod tests {
 mod postgres_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use crate::{
-        consent::ConsentStore,
-        database::Database,
-        profile::ProfileStore,
-    };
+    use crate::{consent::ConsentStore, database::Database, profile::ProfileStore};
 
     use super::{CraftOutcome, InventoryStore, record_atlas_keepsake, record_atlas_material};
 
@@ -846,9 +842,8 @@ mod postgres_tests {
 
         let deletion_profiles = profiles.clone();
         let deletion_player = player_id.clone();
-        let deletion = tokio::spawn(async move {
-            deletion_profiles.delete_account(&deletion_player).await
-        });
+        let deletion =
+            tokio::spawn(async move { deletion_profiles.delete_account(&deletion_player).await });
         wait_for_inventory_lock_waiters(&pool, lock_key, 1).await;
 
         let crafting_inventory = inventory.clone();

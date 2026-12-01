@@ -9,7 +9,6 @@ pub const PROJECT_KEY: &str = "lantern_road_survey";
 pub const PROJECT_NAME: &str = "Lantern Road Survey";
 pub const CONTRIBUTION_GOAL: i64 = 2;
 
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSnapshot {
     pub id: i64,
