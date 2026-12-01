@@ -94,3 +94,16 @@ A source implementation is not a release. The project becomes launch-ready only 
 - Current verified source head: `c1af6a3f92611212e56aef2f541b063bf8d5ca22`. Discord registration, live gateway tests, production PostgreSQL provisioning, encrypted off-host backups and production monitoring remain external gates.
 
 **Next:** continue the independent audit of every player-owned writer, deletion/export coverage, guild isolation, game runtime recovery and cross-system idempotency.
+
+
+### 2026-12-01 — Account-owned mutation serialization
+
+- Re-audited player-owned write paths against the account-deletion transaction. Guild Project enrolment could pass command consent/profile preflight, then wait until after deletion had removed personal membership; the service did not share the deletion lock. Workshop crafting used a separate inventory-only advisory key and could also proceed after a stale preflight.
+- Added the canonical database::lock_player transaction helper and migrated profile creation/deletion, consent acceptance, game sessions, Expeditions, Vault, Guild Project membership and Workshop crafting to the same per-player lock. Crafting retains its narrower inventory lock after the account lock.
+- Guild Project join now checks that the profile still exists after acquiring the lock. Added a deterministic deletion-first race regression proving stale enrolment cannot recreate membership.
+- Workshop crafting now checks profile ownership after acquiring the same lock and returns a distinct unavailable-profile outcome. Added a deterministic deletion-first race proving stale crafting cannot recreate inventory; command feedback directs the player back through current consent.
+- Commits: 3408d041cbd29217d6edf721a76e139bbc990497 (Guild Project deletion race), 776e7b1f77130719aba31cbe61dd77a4a3596db0 (shared lock contract and crafting race), 7f6c951d1525bc836ee30ae25f1fa566d56b5546 (rustfmt correction).
+- Verification: GitHub Actions run 46612771498 passed on source head 7f6c951d1525bc836ee30ae25f1fa566d56b5546: repository validation, Python validator tests, rustfmt, 118 PostgreSQL-backed Rust tests, PostgreSQL backup/restore round-trip and Clippy with warnings denied. The immediately preceding run failed only on rustfmt; the exact formatting diff was corrected before the passing run.
+- External gates remain unchanged: Discord application registration/invite, live development-guild interaction tests, production PostgreSQL provisioning/TLS, encrypted off-host backups, monitoring and recovery rehearsal.
+
+**Next:** continue the audit of Atlas and direct Wayfarer command writers for deletion serialization, then complete independent privacy/export and Discord interaction review.
