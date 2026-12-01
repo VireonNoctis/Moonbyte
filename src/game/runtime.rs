@@ -96,7 +96,7 @@ impl GameRuntime {
             .expect("register an explicitly-consented game test player");
 
         let mut transaction = self.pool.begin().await?;
-        lock_player(&mut transaction, player_id).await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
         require_current_player(&mut transaction, player_id).await?;
         ensure_active_session_capacity(&mut transaction, player_id, guild_id).await?;
         let sequence: i64 = sqlx::query_scalar("SELECT nextval('moonbyte_session_id_seq')")
@@ -135,7 +135,7 @@ impl GameRuntime {
             .expect("register an explicitly-consented joining test player");
 
         let mut transaction = self.pool.begin().await?;
-        lock_player(&mut transaction, player_id).await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
         require_current_player(&mut transaction, player_id).await?;
         let mut session = load_for_update(&mut transaction, session_id).await?;
         session.join(player_id, guild_id)?;
@@ -204,7 +204,7 @@ impl GameRuntime {
             return Err(GameError::NotJoinable.into());
         }
         for id in &locked_player_ids {
-            lock_player(&mut transaction, id).await?;
+            crate::database::lock_player(&mut transaction, id).await?;
             require_current_player(&mut transaction, id).await?;
         }
 
@@ -298,17 +298,6 @@ impl GameRuntime {
         transaction.commit().await?;
         Ok(session.snapshot())
     }
-}
-
-async fn lock_player(
-    transaction: &mut Transaction<'_, Postgres>,
-    player_id: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:user:' || $1, 0))")
-        .bind(player_id)
-        .execute(&mut **transaction)
-        .await?;
-    Ok(())
 }
 
 async fn require_current_player(

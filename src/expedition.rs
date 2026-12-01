@@ -256,7 +256,7 @@ impl ExpeditionStore {
             return Err(ExpeditionError::SharedRequiresGuild);
         }
         let mut tx = self.pool.begin().await?;
-        lock_player(&mut tx, player).await?;
+        crate::database::lock_player(&mut tx, player).await?;
         ensure_at_start(&mut tx, player).await?;
         let state = if shared { "recruiting" } else { "active" };
         let id: i64 = sqlx::query_scalar(
@@ -285,7 +285,7 @@ impl ExpeditionStore {
         id: i64,
     ) -> Result<Snapshot, ExpeditionError> {
         let mut tx = self.pool.begin().await?;
-        lock_player(&mut tx, player).await?;
+        crate::database::lock_player(&mut tx, player).await?;
         let (route_id, content_version, saved_guild, state, shared) =
             sqlx::query_as::<_, (String, i16, Option<String>, String, bool)>(
                 "SELECT route_id, content_version, guild_id, state, shared
@@ -450,7 +450,7 @@ impl ExpeditionStore {
             return Err(ExpeditionError::NotActiveParticipant);
         }
         for member in &protected_members {
-            lock_player(&mut tx, member).await?;
+            crate::database::lock_player(&mut tx, member).await?;
         }
         let row = lock_run(&mut tx, id).await?;
         let route = ensure_supported_route(&row)?;
@@ -582,7 +582,7 @@ impl ExpeditionStore {
     ) -> Result<Snapshot, ExpeditionError> {
         let mut tx = self.pool.begin().await?;
         // Keep membership changes in the same user -> run lock order as deletion.
-        lock_player(&mut tx, player).await?;
+        crate::database::lock_player(&mut tx, player).await?;
         let row = lock_run(&mut tx, id).await?;
         ensure_supported_route(&row)?;
         scope(&row.guild_id, guild)?;
@@ -726,14 +726,6 @@ async fn is_active_member(
     Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM expedition_participants WHERE expedition_run_id = $1 AND discord_user_id = $2 AND is_active)")
         .bind(id).bind(player).fetch_one(&mut **tx).await?)
 }
-async fn lock_player(tx: &mut Transaction<'_, Postgres>, player: &str) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:user:' || $1, 0))")
-        .bind(player)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
-}
-
 async fn ensure_at_start(
     tx: &mut Transaction<'_, Postgres>,
     player: &str,

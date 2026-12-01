@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use sqlx::{PgPool, postgres::PgPoolOptions};
+use sqlx::{PgPool, Postgres, Transaction, postgres::PgPoolOptions};
 
 const INITIAL_MIGRATION: &str = include_str!("../migrations/0001_postgres_sessions.sql");
 const PLAYER_MIGRATION: &str = include_str!("../migrations/0002_player_profiles.sql");
@@ -23,6 +23,18 @@ const WAYFARER_ACTIVITY_MIGRATION: &str =
     include_str!("../migrations/0017_wayfarer_cross_system_activities.sql");
 const GLASSWATER_EXPEDITION_MIGRATION: &str =
     include_str!("../migrations/0018_glasswater_expedition_route.sql");
+
+/// Serialize a player's writes with account deletion. Acquire before domain row locks.
+pub(crate) async fn lock_player(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:user:' || $1, 0))")
+        .bind(player_id)
+        .execute(&mut **transaction)
+        .await?;
+    Ok(())
+}
 
 /// PostgreSQL connection pool and ordered schema migrations.
 #[derive(Clone)]

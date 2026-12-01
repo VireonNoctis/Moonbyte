@@ -1243,6 +1243,10 @@ pub async fn craft(
             "The recipe needs 1 Mosslight Silk and 1 Tideglass. Discover Mosslight Grove and Glasswater Pier through the Atlas to earn them."
                 .to_owned()
         }
+        crate::inventory::CraftOutcome::PlayerUnavailable => {
+            "Your player profile is no longer active. Review the current terms and accept consent before using the Workshop again."
+                .to_owned()
+        }
         crate::inventory::CraftOutcome::UnknownRecipe => {
             match suggest_known_value(recipe.trim(), &["wayfarer-lantern"]) {
                 Some(value) => format!(

@@ -352,10 +352,7 @@ impl ProfileStore {
         // Account deletion and profile creation share a per-player advisory lock.
         // Re-check consent only after acquiring it: a command may have passed the
         // global preflight immediately before the player confirmed deletion.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:user:' || $1, 0))")
-            .bind(player_id)
-            .execute(&mut *transaction)
-            .await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
 
         let current_consent: bool = sqlx::query_scalar(
             "SELECT EXISTS (
@@ -1310,10 +1307,7 @@ impl ProfileStore {
         let mut transaction = self.pool.begin().await?;
         // Serialize against a concurrent acceptance so account deletion cannot
         // leave a policy-consent row behind after its transaction commits.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:user:' || $1, 0))")
-            .bind(player_id)
-            .execute(&mut *transaction)
-            .await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
 
         // Lock matching sessions first. A concurrent completion must finish
         // its result/stat transaction before the privacy deletion can proceed.

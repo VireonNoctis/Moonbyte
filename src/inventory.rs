@@ -163,6 +163,7 @@ pub enum CraftOutcome {
     Crafted,
     AlreadyCrafted,
     MissingIngredients,
+    PlayerUnavailable,
     UnknownRecipe,
 }
 
@@ -245,6 +246,18 @@ impl InventoryStore {
         };
 
         let mut transaction = self.pool.begin().await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
+        let profile_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM player_profiles WHERE discord_user_id = $1)",
+        )
+        .bind(player_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !profile_exists {
+            transaction.rollback().await?;
+            return Ok(CraftOutcome::PlayerUnavailable);
+        }
+
         sqlx::query(
             "SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:inventory:' || $1, 0))",
         )
@@ -615,9 +628,37 @@ mod tests {
 mod postgres_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use crate::database::Database;
+    use crate::{
+        consent::ConsentStore,
+        database::Database,
+        profile::ProfileStore,
+    };
 
     use super::{CraftOutcome, InventoryStore, record_atlas_keepsake, record_atlas_material};
+
+    async fn wait_for_inventory_lock_waiters(
+        pool: &sqlx::PgPool,
+        lock_key: i64,
+        expected_waiters: i64,
+    ) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let waiters: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = (($1::bigint >> 32) & 4294967295)::oid AND objid = (($1::bigint) & 4294967295)::oid AND objsubid = 1 AND NOT granted",
+                )
+                .bind(lock_key)
+                .fetch_one(pool)
+                .await
+                .expect("inspect crafting account-lock waiters");
+                if waiters >= expected_waiters {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("crafting operation queued behind account deletion");
+    }
 
     #[tokio::test]
     async fn fixed_recipe_consumes_verified_inputs_once_and_preserves_output_provenance() {
@@ -739,6 +780,117 @@ mod postgres_tests {
                 .snapshot(&player_id)
                 .await
                 .expect("read deleted inventory")
+                .entries
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn stale_craft_waits_for_account_deletion_before_touching_inventory() {
+        let database_url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL must point to the CI PostgreSQL service");
+        let database = Database::connect(&database_url)
+            .await
+            .expect("connect and migrate PostgreSQL");
+        let pool = database.pool();
+        let profiles = ProfileStore::new(pool.clone());
+        let consents = ConsentStore::new(pool.clone());
+        let inventory = InventoryStore::new(pool.clone());
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos()
+            % 1_000_000_000_000_000_000;
+        let base_id = nonce % 100_000_000_000_000_000 + 100_000_000_000_000_000;
+        let player_id = base_id.to_string();
+
+        crate::profile::create_test_player(pool.clone(), &player_id, "Craft Deletion Race")
+            .await
+            .expect("create a consented player");
+        profiles
+            .get_or_create(&player_id, "Craft Deletion Race")
+            .await
+            .expect("complete the command's profile preflight");
+        assert!(
+            consents
+                .is_current(&player_id)
+                .await
+                .expect("check consent before the in-flight craft")
+        );
+
+        let mut materials = pool.begin().await.expect("begin material grant");
+        assert!(
+            record_atlas_material(&mut materials, &player_id, "mosslight-grove")
+                .await
+                .expect("grant Mosslight Silk")
+        );
+        assert!(
+            record_atlas_material(&mut materials, &player_id, "glasswater-pier")
+                .await
+                .expect("grant Tideglass")
+        );
+        materials.commit().await.expect("commit recipe ingredients");
+
+        let lock_key: i64 =
+            sqlx::query_scalar("SELECT hashtextextended('moonbyte:user:' || $1, 0)")
+                .bind(&player_id)
+                .fetch_one(&pool)
+                .await
+                .expect("derive the per-player advisory lock key");
+        let mut blocker = pool.begin().await.expect("begin account-lock blocker");
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *blocker)
+            .await
+            .expect("hold the account advisory lock");
+
+        let deletion_profiles = profiles.clone();
+        let deletion_player = player_id.clone();
+        let deletion = tokio::spawn(async move {
+            deletion_profiles.delete_account(&deletion_player).await
+        });
+        wait_for_inventory_lock_waiters(&pool, lock_key, 1).await;
+
+        let crafting_inventory = inventory.clone();
+        let crafting_player = player_id.clone();
+        let crafting = tokio::spawn(async move {
+            crafting_inventory
+                .craft_recipe(&crafting_player, "wayfarer-lantern")
+                .await
+        });
+        wait_for_inventory_lock_waiters(&pool, lock_key, 2).await;
+
+        blocker
+            .commit()
+            .await
+            .expect("release queued account operations");
+        let deletion = deletion
+            .await
+            .expect("join account deletion")
+            .expect("complete account deletion");
+        assert!(deletion.profile_removed);
+        assert!(deletion.consent_record_removed);
+        assert_eq!(deletion.inventory_items_removed, 2);
+
+        assert_eq!(
+            crafting
+                .await
+                .expect("join stale crafting operation")
+                .expect("complete stale crafting operation"),
+            CraftOutcome::PlayerUnavailable
+        );
+        assert!(
+            profiles
+                .get(&player_id)
+                .await
+                .expect("inspect deleted profile")
+                .is_none()
+        );
+        assert!(
+            inventory
+                .snapshot(&player_id)
+                .await
+                .expect("inspect deleted inventory")
                 .entries
                 .is_empty()
         );

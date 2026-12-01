@@ -9,16 +9,6 @@ pub const PROJECT_KEY: &str = "lantern_road_survey";
 pub const PROJECT_NAME: &str = "Lantern Road Survey";
 pub const CONTRIBUTION_GOAL: i64 = 2;
 
-async fn lock_player(
-    transaction: &mut Transaction<'_, Postgres>,
-    player_id: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:user:' || $1, 0))")
-        .bind(player_id)
-        .execute(&mut **transaction)
-        .await?;
-    Ok(())
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSnapshot {
@@ -69,7 +59,7 @@ impl GuildProjectStore {
         player_id: &str,
     ) -> Result<Option<ProjectSnapshot>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
-        lock_player(&mut transaction, player_id).await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
         let profile_exists: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM player_profiles WHERE discord_user_id = $1)",
         )
@@ -113,7 +103,7 @@ impl GuildProjectStore {
         player_id: &str,
     ) -> Result<Option<ProjectSnapshot>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
-        lock_player(&mut transaction, player_id).await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
         let project_id: Option<i64> = sqlx::query_scalar(
             "SELECT guild_project_id FROM guild_projects
              WHERE guild_id = $1 AND project_key = $2

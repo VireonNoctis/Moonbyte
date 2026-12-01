@@ -138,7 +138,7 @@ impl VaultStore {
     /// Completed/left runs remain in history; a practice replay creates a new run.
     pub async fn enter(&self, player_id: &str) -> Result<EnterResult, VaultError> {
         let mut transaction = self.pool.begin().await?;
-        lock_player(&mut transaction, player_id).await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
 
         let discovered: bool = sqlx::query_scalar(
             "SELECT EXISTS (
@@ -292,7 +292,7 @@ impl VaultStore {
         answer: &str,
     ) -> Result<VaultSnapshot, VaultError> {
         let mut transaction = self.pool.begin().await?;
-        lock_player(&mut transaction, player_id).await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
         let (run_id, state, current_room_index) =
             lock_active_run(&mut transaction, player_id).await?;
 
@@ -381,7 +381,7 @@ impl VaultStore {
         next_state: &str,
     ) -> Result<VaultSnapshot, VaultError> {
         let mut transaction = self.pool.begin().await?;
-        lock_player(&mut transaction, player_id).await?;
+        crate::database::lock_player(&mut transaction, player_id).await?;
         let (run_id, state, _) = lock_active_run(&mut transaction, player_id).await?;
         let allowed = match expected_state {
             "open" => state == "active" || state == "paused",
@@ -409,17 +409,6 @@ impl VaultStore {
         transaction.commit().await?;
         self.snapshot(player_id, run_id).await
     }
-}
-
-async fn lock_player(
-    transaction: &mut Transaction<'_, Postgres>,
-    player_id: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:user:' || $1, 0))")
-        .bind(player_id)
-        .execute(&mut **transaction)
-        .await?;
-    Ok(())
 }
 
 async fn lock_active_run(
