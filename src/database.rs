@@ -36,7 +36,6 @@ pub(crate) async fn lock_player(
     Ok(())
 }
 
-
 /// Verify that a player profile still exists inside the caller's transaction.
 pub(crate) async fn require_player(
     transaction: &mut Transaction<'_, Postgres>,

@@ -509,7 +509,6 @@ impl WayfarerStore {
     }
 }
 
-
 #[derive(Clone, Copy)]
 enum MissingRivalryOpponent {
     NotRegistered,
@@ -1099,7 +1098,6 @@ mod tests {
             .expect("delete second test profile");
     }
 
-
     #[tokio::test]
     async fn stale_quest_writes_wait_for_account_deletion() {
         use crate::database::{Database, wait_for_player_lock_waiters};
@@ -1126,13 +1124,12 @@ mod tests {
             .expect("create the player's daily board");
         let quest_id = board[0].id.clone();
 
-        let lock_key: i64 = sqlx::query_scalar(
-            "SELECT hashtextextended('moonbyte:user:' || $1, 0)",
-        )
-        .bind(&player_id)
-        .fetch_one(&pool)
-        .await
-        .expect("derive player advisory lock key");
+        let lock_key: i64 =
+            sqlx::query_scalar("SELECT hashtextextended('moonbyte:user:' || $1, 0)")
+                .bind(&player_id)
+                .fetch_one(&pool)
+                .await
+                .expect("derive player advisory lock key");
         let mut blocker = pool.begin().await.expect("begin lock blocker");
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(lock_key)
@@ -1166,7 +1163,10 @@ mod tests {
         });
         wait_for_player_lock_waiters(&pool, lock_key, 4).await;
 
-        blocker.commit().await.expect("release player advisory lock");
+        blocker
+            .commit()
+            .await
+            .expect("release player advisory lock");
         let deletion = deletion
             .await
             .expect("deletion task should finish")
@@ -1232,8 +1232,18 @@ mod tests {
                 .expect("create consented rivalry profile");
         }
 
-        assert!(!store.declare_rival(&second_id, &first_id).await.expect("invite first"));
-        assert!(!store.declare_rival(&third_id, &first_id).await.expect("invite second"));
+        assert!(
+            !store
+                .declare_rival(&second_id, &first_id)
+                .await
+                .expect("invite first")
+        );
+        assert!(
+            !store
+                .declare_rival(&third_id, &first_id)
+                .await
+                .expect("invite second")
+        );
         let invitations = store.rivalries(&first_id).await.expect("read invitations");
         let second_invitation = invitations
             .iter()
@@ -1246,13 +1256,12 @@ mod tests {
             .expect("invitation from third player")
             .rivalry_id;
 
-        let lock_key: i64 = sqlx::query_scalar(
-            "SELECT hashtextextended('moonbyte:user:' || $1, 0)",
-        )
-        .bind(&first_id)
-        .fetch_one(&pool)
-        .await
-        .expect("derive first player's advisory lock key");
+        let lock_key: i64 =
+            sqlx::query_scalar("SELECT hashtextextended('moonbyte:user:' || $1, 0)")
+                .bind(&first_id)
+                .fetch_one(&pool)
+                .await
+                .expect("derive first player's advisory lock key");
         let mut blocker = pool.begin().await.expect("begin lock blocker");
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(lock_key)
@@ -1285,7 +1294,10 @@ mod tests {
         });
         wait_for_player_lock_waiters(&pool, lock_key, 4).await;
 
-        blocker.commit().await.expect("release first player's advisory lock");
+        blocker
+            .commit()
+            .await
+            .expect("release first player's advisory lock");
         let deletion = deletion
             .await
             .expect("deletion task should finish")

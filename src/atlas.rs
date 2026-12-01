@@ -292,7 +292,6 @@ impl AtlasStore {
     }
 }
 
-
 async fn lock_existing_player(
     transaction: &mut Transaction<'_, Postgres>,
     player_id: &str,
@@ -663,13 +662,12 @@ mod tests {
 
         let store = super::AtlasStore::new(pool.clone());
         let profiles = ProfileStore::new(pool.clone());
-        let lock_key: i64 = sqlx::query_scalar(
-            "SELECT hashtextextended('moonbyte:user:' || $1, 0)",
-        )
-        .bind(&player_id)
-        .fetch_one(&pool)
-        .await
-        .expect("derive player advisory lock key");
+        let lock_key: i64 =
+            sqlx::query_scalar("SELECT hashtextextended('moonbyte:user:' || $1, 0)")
+                .bind(&player_id)
+                .fetch_one(&pool)
+                .await
+                .expect("derive player advisory lock key");
 
         let mut blocker = pool.begin().await.expect("begin lock blocker");
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
@@ -697,7 +695,10 @@ mod tests {
         });
         wait_for_player_lock_waiters(&pool, lock_key, 3).await;
 
-        blocker.commit().await.expect("release player advisory lock");
+        blocker
+            .commit()
+            .await
+            .expect("release player advisory lock");
         let deletion = deletion
             .await
             .expect("deletion task should finish")
