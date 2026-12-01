@@ -2087,7 +2087,6 @@ mod postgres_tests {
         );
     }
 
-
     #[tokio::test]
     async fn profile_edits_wait_for_account_deletion_and_require_current_consent() {
         let database_url = std::env::var("DATABASE_URL")
@@ -2108,7 +2107,10 @@ mod postgres_tests {
             .await
             .expect("create consented profile");
         assert!(
-            consents.is_current(&player_id).await.expect("consent preflight"),
+            consents
+                .is_current(&player_id)
+                .await
+                .expect("consent preflight"),
             "both profile edit commands have passed the consent preflight"
         );
 
@@ -2171,13 +2173,19 @@ mod postgres_tests {
             Err(ProfileError::ConsentRequired)
         ));
         assert!(
-            store.get(&player_id).await.expect("read final profile").is_none(),
+            store
+                .get(&player_id)
+                .await
+                .expect("read final profile")
+                .is_none(),
             "a stale profile edit must not recreate or expose the deleted profile"
         );
         assert!(
-            !consents.is_current(&player_id).await.expect("read final consent"),
+            !consents
+                .is_current(&player_id)
+                .await
+                .expect("read final consent"),
             "profile edits must not restore deleted consent"
         );
     }
-
 }
