@@ -2841,7 +2841,7 @@ pub async fn guild(
                     ctx,
                     "Lantern Road Survey",
                     None,
-                    "This project closed before your enrolment was recorded.",
+                    "Your player profile or this project changed before enrolment was recorded. Check your current consent and project status, then try again.",
                 )
                 .await;
             };

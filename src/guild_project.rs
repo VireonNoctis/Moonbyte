@@ -9,6 +9,17 @@ pub const PROJECT_KEY: &str = "lantern_road_survey";
 pub const PROJECT_NAME: &str = "Lantern Road Survey";
 pub const CONTRIBUTION_GOAL: i64 = 2;
 
+async fn lock_player(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('moonbyte:user:' || $1, 0))")
+        .bind(player_id)
+        .execute(&mut **transaction)
+        .await?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSnapshot {
     pub id: i64,
@@ -58,6 +69,17 @@ impl GuildProjectStore {
         player_id: &str,
     ) -> Result<Option<ProjectSnapshot>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
+        lock_player(&mut transaction, player_id).await?;
+        let profile_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM player_profiles WHERE discord_user_id = $1)",
+        )
+        .bind(player_id)
+        .fetch_one(&mut *transaction)
+        .await?;
+        if !profile_exists {
+            return Ok(None);
+        }
+
         let project_id: Option<i64> = sqlx::query_scalar(
             "SELECT guild_project_id FROM guild_projects
              WHERE guild_id = $1 AND project_key = $2 AND status = 'active'
@@ -91,6 +113,7 @@ impl GuildProjectStore {
         player_id: &str,
     ) -> Result<Option<ProjectSnapshot>, sqlx::Error> {
         let mut transaction = self.pool.begin().await?;
+        lock_player(&mut transaction, player_id).await?;
         let project_id: Option<i64> = sqlx::query_scalar(
             "SELECT guild_project_id FROM guild_projects
              WHERE guild_id = $1 AND project_key = $2
@@ -286,10 +309,38 @@ mod postgres_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::{
-        atlas::AtlasStore, database::Database, expedition::ExpeditionStore, profile::ProfileStore,
+        atlas::AtlasStore,
+        consent::ConsentStore,
+        database::Database,
+        expedition::ExpeditionStore,
+        profile::ProfileStore,
     };
 
     use super::GuildProjectStore;
+
+    async fn wait_for_project_lock_waiters(
+        pool: &sqlx::PgPool,
+        lock_key: i64,
+        expected_waiters: i64,
+    ) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            loop {
+                let waiters: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND classid = (($1::bigint >> 32) & 4294967295)::oid AND objid = (($1::bigint) & 4294967295)::oid AND objsubid = 1 AND NOT granted",
+                )
+                .bind(lock_key)
+                .fetch_one(pool)
+                .await
+                .expect("inspect Guild Project account-lock waiters");
+                if waiters >= expected_waiters {
+                    return;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("Guild Project enrolment queued behind account deletion");
+    }
 
     #[tokio::test]
     async fn guild_projects_are_opt_in_scoped_and_privacy_complete() {
@@ -534,5 +585,115 @@ mod postgres_tests {
                 .expect("remove isolated board"),
             1
         );
+    }
+
+    #[tokio::test]
+    async fn stale_project_join_cannot_recreate_membership_after_account_deletion() {
+        let database_url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL must point to the CI PostgreSQL service");
+        let database = Database::connect(&database_url)
+            .await
+            .expect("connect and migrate PostgreSQL");
+        let pool = database.pool();
+        let profiles = ProfileStore::new(pool.clone());
+        let consents = ConsentStore::new(pool.clone());
+        let projects = GuildProjectStore::new(pool.clone());
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos()
+            % 1_000_000_000_000_000_000;
+        let base_id = nonce % 100_000_000_000_000_000 + 100_000_000_000_000_000;
+        let player_id = base_id.to_string();
+        let guild_id = format!("guild-project-delete-race-{nonce}");
+
+        crate::profile::create_test_player(pool.clone(), &player_id, "Project Deletion Race")
+            .await
+            .expect("create a consented player");
+        profiles
+            .get_or_create(&player_id, "Project Deletion Race")
+            .await
+            .expect("complete the command's profile preflight");
+        assert!(
+            consents
+                .is_current(&player_id)
+                .await
+                .expect("check consent before the in-flight join"),
+            "the stale command has already passed its consent preflight"
+        );
+        let project = projects
+            .start_or_get(&guild_id)
+            .await
+            .expect("create the server-owned project");
+
+        let lock_key: i64 =
+            sqlx::query_scalar("SELECT hashtextextended('moonbyte:user:' || $1, 0)")
+                .bind(&player_id)
+                .fetch_one(&pool)
+                .await
+                .expect("derive the per-player advisory lock key");
+        let mut blocker = pool.begin().await.expect("begin account-lock blocker");
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *blocker)
+            .await
+            .expect("hold the account advisory lock");
+
+        let deletion_profiles = profiles.clone();
+        let deletion_player = player_id.clone();
+        let deletion = tokio::spawn(async move {
+            deletion_profiles.delete_account(&deletion_player).await
+        });
+        wait_for_project_lock_waiters(&pool, lock_key, 1).await;
+
+        let joining_projects = projects.clone();
+        let joining_guild = guild_id.clone();
+        let joining_player = player_id.clone();
+        let joining = tokio::spawn(async move {
+            joining_projects.join(&joining_guild, &joining_player).await
+        });
+        wait_for_project_lock_waiters(&pool, lock_key, 2).await;
+
+        blocker
+            .commit()
+            .await
+            .expect("release queued account operations");
+        let deletion = deletion
+            .await
+            .expect("join account deletion")
+            .expect("complete account deletion");
+        assert!(deletion.profile_removed);
+        assert!(deletion.consent_record_removed);
+
+        let joining = joining
+            .await
+            .expect("join stale Guild Project enrolment")
+            .expect("complete Guild Project join");
+        assert!(
+            joining.is_none(),
+            "a stale join queued behind deletion must not recreate personal membership"
+        );
+        assert!(
+            profiles
+                .get(&player_id)
+                .await
+                .expect("inspect deleted profile")
+                .is_none()
+        );
+        let memberships: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM guild_project_members
+             WHERE guild_project_id = $1 AND discord_user_id = $2",
+        )
+        .bind(project.id)
+        .bind(&player_id)
+        .fetch_one(&pool)
+        .await
+        .expect("inspect personal Guild Project membership");
+        assert_eq!(memberships, 0);
+
+        projects
+            .remove_guild(&guild_id)
+            .await
+            .expect("remove server-owned test project");
     }
 }
