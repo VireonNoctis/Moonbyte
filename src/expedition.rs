@@ -155,6 +155,7 @@ pub enum ExpeditionError {
     SharedRequiresGuild,
     WrongGuild,
     NotAtStart,
+    PlayerUnavailable,
     RunNotFound,
     NotParticipant,
     NotActiveParticipant,
@@ -179,6 +180,7 @@ impl fmt::Display for ExpeditionError {
             Self::SharedRequiresGuild => f.write_str("A shared Expedition must be created inside a Discord server."),
             Self::WrongGuild => f.write_str("That group run belongs to a different Discord server."),
             Self::NotAtStart => f.write_str("You must be at the route starting location before starting or joining this Expedition."),
+            Self::PlayerUnavailable => f.write_str("Your Moonbyte profile is unavailable. Review the current consent requirements before starting or joining an Expedition."),
             Self::RunNotFound => f.write_str("That Expedition run was not found."),
             Self::NotParticipant => f.write_str("Only a participant can view that private run."),
             Self::NotActiveParticipant => f.write_str("You are not an active participant in that run."),
@@ -256,8 +258,8 @@ impl ExpeditionStore {
             return Err(ExpeditionError::SharedRequiresGuild);
         }
         let mut tx = self.pool.begin().await?;
-        crate::database::lock_player(&mut tx, player).await?;
-        ensure_at_start(&mut tx, player).await?;
+        lock_existing_expedition_player(&mut tx, player).await?;
+        ensure_at_start(&mut tx, player).await?
         let state = if shared { "recruiting" } else { "active" };
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO expedition_runs (route_id, content_version, guild_id, host_discord_user_id, shared, state, current_checkpoint_index, started_at)
@@ -285,7 +287,7 @@ impl ExpeditionStore {
         id: i64,
     ) -> Result<Snapshot, ExpeditionError> {
         let mut tx = self.pool.begin().await?;
-        crate::database::lock_player(&mut tx, player).await?;
+        lock_existing_expedition_player(&mut tx, player).await?;
         let (route_id, content_version, saved_guild, state, shared) =
             sqlx::query_as::<_, (String, i16, Option<String>, String, bool)>(
                 "SELECT route_id, content_version, guild_id, state, shared
@@ -726,6 +728,18 @@ async fn is_active_member(
     Ok(sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM expedition_participants WHERE expedition_run_id = $1 AND discord_user_id = $2 AND is_active)")
         .bind(id).bind(player).fetch_one(&mut **tx).await?)
 }
+async fn lock_existing_expedition_player(
+    transaction: &mut Transaction<'_, Postgres>,
+    player: &str,
+) -> Result<(), ExpeditionError> {
+    crate::database::lock_existing_player(transaction, player)
+        .await
+        .map_err(|error| match error {
+            sqlx::Error::RowNotFound => ExpeditionError::PlayerUnavailable,
+            other => ExpeditionError::Database(other),
+        })
+}
+
 async fn ensure_at_start(
     tx: &mut Transaction<'_, Postgres>,
     player: &str,
@@ -1344,6 +1358,77 @@ mod tests {
             .delete_account(&outsider_id)
             .await
             .expect("remove test observer and second-route history");
+    }
+
+    #[tokio::test]
+    async fn deleted_profiles_cannot_start_or_join_expeditions() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        use crate::{atlas::AtlasStore, database::Database, profile::ProfileStore};
+
+        let database_url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL must point to the CI PostgreSQL service");
+        let database = Database::connect(&database_url)
+            .await
+            .expect("connect and migrate PostgreSQL");
+        let pool = database.pool();
+        let profiles = ProfileStore::new(pool.clone());
+        let atlas = AtlasStore::new(pool.clone());
+        let store = super::ExpeditionStore::new(pool.clone());
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let host_id = nonce.to_string();
+        let deleted_player_id = (nonce + 1).to_string();
+        let guild_id = (nonce + 2).to_string();
+
+        crate::profile::create_test_player(pool.clone(), &host_id, "Expedition Host")
+            .await
+            .expect("create consented host profile");
+        crate::profile::create_test_player(pool.clone(), &deleted_player_id, "Expedition Member")
+            .await
+            .expect("create consented member profile");
+        atlas
+            .snapshot(&host_id)
+            .await
+            .expect("initialise host starting point");
+        atlas
+            .snapshot(&deleted_player_id)
+            .await
+            .expect("initialise member starting point");
+
+        let run = store
+            .start(&host_id, Some(&guild_id), true)
+            .await
+            .expect("create a recruiting group Expedition");
+        profiles
+            .delete_account(&deleted_player_id)
+            .await
+            .expect("delete the member account");
+
+        assert!(matches!(
+            store.start(&deleted_player_id, None, false).await,
+            Err(super::ExpeditionError::PlayerUnavailable)
+        ));
+        assert!(matches!(
+            store.join(&deleted_player_id, &guild_id, run.run_id).await,
+            Err(super::ExpeditionError::PlayerUnavailable)
+        ));
+
+        let stale_memberships: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM expedition_participants WHERE discord_user_id = $1",
+        )
+        .bind(&deleted_player_id)
+        .fetch_one(&pool)
+        .await
+        .expect("inspect stale Expedition memberships");
+        assert_eq!(stale_memberships, 0);
+
+        profiles
+            .delete_account(&host_id)
+            .await
+            .expect("clean up the host and its remaining run");
     }
 
     #[tokio::test]
