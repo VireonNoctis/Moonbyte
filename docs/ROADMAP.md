@@ -13,7 +13,7 @@
 - [x] Graceful Ctrl-C and Unix SIGTERM shutdown with minimised structured tracing.
 - [x] Four playable games and guild-scoped multiplayer lobbies.
 - [x] Numbered Discord board controls for Tic-tac-toe, Connect Four and Memory Match, routed through the authoritative GameRuntime.
-- [x] Player profiles/preferences, versioned policy consent, private data inventory, version 12 export and confirmed deletion; export uses a repeatable-read snapshot and deletion-race coverage is deterministic.
+- [x] Player profiles/preferences, versioned policy consent, private data inventory, version 12 export and confirmed deletion; export uses a repeatable-read snapshot and deletion-race coverage is deterministic. Atlas and direct Wayfarer writes serialize against account deletion.
 - [x] Completed results, aggregate statistics, five achievements and the earned-only Moonbits ledger.
 - [x] Seventeen Tavern destinations, including the Satchel, Postcard Wall and Workshop.
 - [x] Five-location Atlas, direct-neighbour travel, private Chronicle pages and five account-bound postcards.
@@ -106,4 +106,6 @@ A source implementation is not a release. The project becomes launch-ready only 
 - Verification: GitHub Actions run 46612771498 passed on source head 7f6c951d1525bc836ee30ae25f1fa566d56b5546: repository validation, Python validator tests, rustfmt, 118 PostgreSQL-backed Rust tests, PostgreSQL backup/restore round-trip and Clippy with warnings denied. The immediately preceding run failed only on rustfmt; the exact formatting diff was corrected before the passing run.
 - External gates remain unchanged: Discord application registration/invite, live development-guild interaction tests, production PostgreSQL provisioning/TLS, encrypted off-host backups, monitoring and recovery rehearsal.
 
-**Next:** continue the audit of Atlas and direct Wayfarer command writers for deletion serialization, then complete independent privacy/export and Discord interaction review.
+- Completed the remaining Atlas and direct Wayfarer writer audit: Atlas initialization/travel and daily quest/rivalry mutations now acquire the canonical account lock and re-check profile existence; rivalry actions lock both participants in stable order. Added deletion-first PostgreSQL race tests for Atlas initialization/travel, quest board/accept/claim and rivalry invite/accept/decline.
+
+**Next:** verify the new current-head PostgreSQL race tests and full CI; continue independent privacy/export and Discord interaction review.

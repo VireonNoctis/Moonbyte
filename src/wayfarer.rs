@@ -110,6 +110,7 @@ pub struct RivalryRecord {
 #[derive(Debug)]
 pub enum WayfarerError {
     Database(sqlx::Error),
+    PlayerUnavailable,
     UnknownQuest,
     QuestUnavailable,
     QuestNotComplete,
@@ -126,6 +127,9 @@ impl fmt::Display for WayfarerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Database(_) => formatter.write_str("The Wayfarer service is temporarily unavailable."),
+            Self::PlayerUnavailable => formatter.write_str(
+                "Your Moonbyte profile is no longer available. Review the current Terms and Privacy policies before continuing.",
+            ),
             Self::UnknownQuest => formatter.write_str("That daily quest is not part of today's board."),
             Self::QuestUnavailable => formatter.write_str("That quest is not available to accept. Check its current status with .quests."),
             Self::QuestNotComplete => formatter.write_str("That quest is not complete yet. Check .quests for its current progress."),
@@ -167,6 +171,7 @@ impl WayfarerStore {
 
     pub async fn daily_quests(&self, player_id: &str) -> Result<Vec<DailyQuest>, WayfarerError> {
         let mut transaction = self.pool.begin().await?;
+        lock_player_for_wayfarer(&mut transaction, player_id).await?;
         ensure_daily_quests(&mut transaction, player_id).await?;
         let rows = sqlx::query_as::<_, (String, String, String, i16, i16, i64, String)>(
             "SELECT q.quest_date::text, q.quest_id, q.status, q.progress, q.target, \
@@ -206,6 +211,7 @@ impl WayfarerStore {
             return Err(WayfarerError::UnknownQuest);
         }
         let mut transaction = self.pool.begin().await?;
+        lock_player_for_wayfarer(&mut transaction, player_id).await?;
         ensure_daily_quests(&mut transaction, player_id).await?;
         let changed = sqlx::query(
             "UPDATE player_daily_quests SET status = 'active', updated_at = now() \
@@ -229,6 +235,7 @@ impl WayfarerStore {
             return Err(WayfarerError::UnknownQuest);
         }
         let mut transaction = self.pool.begin().await?;
+        lock_player_for_wayfarer(&mut transaction, player_id).await?;
         let row = sqlx::query_as::<_, (String, i64, String)>(
             "SELECT status, reward_moonbits, quest_date::text \
              FROM player_daily_quests \
@@ -373,22 +380,19 @@ impl WayfarerStore {
         if player_id == opponent_id {
             return Err(WayfarerError::RivalSelf);
         }
-        let registered: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM player_profiles WHERE discord_user_id = $1)",
-        )
-        .bind(opponent_id)
-        .fetch_one(&self.pool)
-        .await?;
-        if !registered {
-            return Err(WayfarerError::RivalNotRegistered);
-        }
-
         let (player_a, player_b) = if player_id < opponent_id {
             (player_id, opponent_id)
         } else {
             (opponent_id, player_id)
         };
         let mut transaction = self.pool.begin().await?;
+        lock_rivalry_players(
+            &mut transaction,
+            player_id,
+            opponent_id,
+            MissingRivalryOpponent::NotRegistered,
+        )
+        .await?;
         sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 0))")
             .bind(player_a)
             .bind(player_b)
@@ -461,6 +465,8 @@ impl WayfarerStore {
         player_id: &str,
         rivalry_id: i64,
     ) -> Result<(), WayfarerError> {
+        let mut transaction = self.pool.begin().await?;
+        lock_invitation_participants(&mut transaction, player_id, rivalry_id).await?;
         let changed = sqlx::query(
             "UPDATE player_rivalries SET status = 'active', updated_at = now() \
              WHERE rivalry_id = $1 AND status = 'pending' AND invited_by <> $2 \
@@ -468,14 +474,14 @@ impl WayfarerStore {
         )
         .bind(rivalry_id)
         .bind(player_id)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?
         .rows_affected();
-        if changed == 1 {
-            Ok(())
-        } else {
-            Err(WayfarerError::InvitationUnavailable)
+        if changed != 1 {
+            return Err(WayfarerError::InvitationUnavailable);
         }
+        transaction.commit().await?;
+        Ok(())
     }
 
     pub async fn decline_rival(
@@ -483,6 +489,8 @@ impl WayfarerStore {
         player_id: &str,
         rivalry_id: i64,
     ) -> Result<(), WayfarerError> {
+        let mut transaction = self.pool.begin().await?;
+        lock_invitation_participants(&mut transaction, player_id, rivalry_id).await?;
         let changed = sqlx::query(
             "UPDATE player_rivalries SET status = 'declined', updated_at = now() \
              WHERE rivalry_id = $1 AND status = 'pending' AND invited_by <> $2 \
@@ -490,15 +498,95 @@ impl WayfarerStore {
         )
         .bind(rivalry_id)
         .bind(player_id)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?
         .rows_affected();
-        if changed == 1 {
-            Ok(())
-        } else {
-            Err(WayfarerError::InvitationUnavailable)
+        if changed != 1 {
+            return Err(WayfarerError::InvitationUnavailable);
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+}
+
+
+#[derive(Clone, Copy)]
+enum MissingRivalryOpponent {
+    NotRegistered,
+    InvitationUnavailable,
+}
+
+async fn lock_player_for_wayfarer(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+) -> Result<(), WayfarerError> {
+    crate::database::lock_existing_player(transaction, player_id)
+        .await
+        .map_err(|error| match error {
+            sqlx::Error::RowNotFound => WayfarerError::PlayerUnavailable,
+            other => WayfarerError::Database(other),
+        })
+}
+
+async fn lock_rivalry_players(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+    opponent_id: &str,
+    missing_opponent: MissingRivalryOpponent,
+) -> Result<(), WayfarerError> {
+    let mut participants = [player_id, opponent_id];
+    participants.sort_unstable();
+
+    for participant_id in participants {
+        match crate::database::lock_existing_player(transaction, participant_id).await {
+            Ok(()) => {}
+            Err(sqlx::Error::RowNotFound) if participant_id == player_id => {
+                return Err(WayfarerError::PlayerUnavailable);
+            }
+            Err(sqlx::Error::RowNotFound) => {
+                return Err(match missing_opponent {
+                    MissingRivalryOpponent::NotRegistered => WayfarerError::RivalNotRegistered,
+                    MissingRivalryOpponent::InvitationUnavailable => {
+                        WayfarerError::InvitationUnavailable
+                    }
+                });
+            }
+            Err(error) => return Err(WayfarerError::Database(error)),
         }
     }
+    Ok(())
+}
+
+async fn lock_invitation_participants(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+    rivalry_id: i64,
+) -> Result<(), WayfarerError> {
+    let participants = sqlx::query_as::<_, (String, String)>(
+        "SELECT player_a_id, player_b_id FROM player_rivalries
+         WHERE rivalry_id = $1 AND status = 'pending' AND invited_by <> $2
+           AND (player_a_id = $2 OR player_b_id = $2)",
+    )
+    .bind(rivalry_id)
+    .bind(player_id)
+    .fetch_optional(&mut **transaction)
+    .await?;
+    let Some((player_a, player_b)) = participants else {
+        lock_player_for_wayfarer(transaction, player_id).await?;
+        return Err(WayfarerError::InvitationUnavailable);
+    };
+    let opponent_id = if player_a == player_id {
+        player_b
+    } else {
+        player_a
+    };
+    lock_rivalry_players(
+        transaction,
+        player_id,
+        &opponent_id,
+        MissingRivalryOpponent::InvitationUnavailable,
+    )
+    .await
 }
 
 fn quest_definition(id: &str) -> Option<QuestDefinition> {
@@ -651,20 +739,7 @@ async fn ensure_player(
     transaction: &mut Transaction<'_, Postgres>,
     player_id: &str,
 ) -> Result<(), sqlx::Error> {
-    // Profile creation belongs to the consent-aware ProfileStore. Domain events
-    // must never recreate a profile after deletion has removed consent.
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM player_profiles WHERE discord_user_id = $1
-        )",
-    )
-    .bind(player_id)
-    .fetch_one(&mut **transaction)
-    .await?;
-    if !exists {
-        return Err(sqlx::Error::RowNotFound);
-    }
-    Ok(())
+    crate::database::require_player(transaction, player_id).await
 }
 
 async fn record_activity_day(
@@ -1022,6 +1097,229 @@ mod tests {
             .delete_account(&second_id)
             .await
             .expect("delete second test profile");
+    }
+
+
+    #[tokio::test]
+    async fn stale_quest_writes_wait_for_account_deletion() {
+        use crate::database::{Database, wait_for_player_lock_waiters};
+        use crate::profile::ProfileStore;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let url = std::env::var("DATABASE_URL").expect("PostgreSQL integration test database");
+        let database = Database::connect(&url).await.expect("connect and migrate");
+        let pool = database.pool();
+        let profiles = ProfileStore::new(pool.clone());
+        let store = super::WayfarerStore::new(pool.clone());
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+            % 100_000_000_000_000_000;
+        let player_id = format!("1{nonce:017}");
+        crate::profile::create_test_player(pool.clone(), &player_id, "Wayfarer Deletion Test")
+            .await
+            .expect("create consented profile");
+        let board = store
+            .daily_quests(&player_id)
+            .await
+            .expect("create the player's daily board");
+        let quest_id = board[0].id.clone();
+
+        let lock_key: i64 = sqlx::query_scalar(
+            "SELECT hashtextextended('moonbyte:user:' || $1, 0)",
+        )
+        .bind(&player_id)
+        .fetch_one(&pool)
+        .await
+        .expect("derive player advisory lock key");
+        let mut blocker = pool.begin().await.expect("begin lock blocker");
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *blocker)
+            .await
+            .expect("hold player advisory lock");
+
+        let deletion = tokio::spawn({
+            let profiles = profiles.clone();
+            let player_id = player_id.clone();
+            async move { profiles.delete_account(&player_id).await }
+        });
+        wait_for_player_lock_waiters(&pool, lock_key, 1).await;
+
+        let daily_board = tokio::spawn({
+            let store = store.clone();
+            let player_id = player_id.clone();
+            async move { store.daily_quests(&player_id).await }
+        });
+        let accept = tokio::spawn({
+            let store = store.clone();
+            let player_id = player_id.clone();
+            let quest_id = quest_id.clone();
+            async move { store.accept_quest(&player_id, &quest_id).await }
+        });
+        let claim = tokio::spawn({
+            let store = store.clone();
+            let player_id = player_id.clone();
+            let quest_id = quest_id.clone();
+            async move { store.claim_quest(&player_id, &quest_id).await }
+        });
+        wait_for_player_lock_waiters(&pool, lock_key, 4).await;
+
+        blocker.commit().await.expect("release player advisory lock");
+        let deletion = deletion
+            .await
+            .expect("deletion task should finish")
+            .expect("delete player account");
+        assert!(deletion.profile_removed);
+        assert!(matches!(
+            daily_board.await.expect("daily board task should finish"),
+            Err(super::WayfarerError::PlayerUnavailable)
+        ));
+        assert!(matches!(
+            accept.await.expect("quest acceptance task should finish"),
+            Err(super::WayfarerError::PlayerUnavailable)
+        ));
+        assert!(matches!(
+            claim.await.expect("quest claim task should finish"),
+            Err(super::WayfarerError::PlayerUnavailable)
+        ));
+
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT
+                (SELECT count(*) FROM player_profiles WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_quest_rotations WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_daily_quests WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_wayfarer_days WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_wallets WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM wallet_ledger_entries WHERE discord_user_id = $1)",
+        )
+        .bind(&player_id)
+        .fetch_one(&pool)
+        .await
+        .expect("verify no quest or wallet records were recreated");
+        assert_eq!(remaining, 0);
+    }
+
+    #[tokio::test]
+    async fn rivalry_mutations_wait_for_both_player_locks_before_deletion() {
+        use crate::database::{Database, wait_for_player_lock_waiters};
+        use crate::profile::ProfileStore;
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let url = std::env::var("DATABASE_URL").expect("PostgreSQL integration test database");
+        let database = Database::connect(&url).await.expect("connect and migrate");
+        let pool = database.pool();
+        let profiles = ProfileStore::new(pool.clone());
+        let store = super::WayfarerStore::new(pool.clone());
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+            % 100_000_000_000_000_000;
+        let first_id = format!("1{nonce:017}");
+        let second_id = format!("2{nonce:017}");
+        let third_id = format!("3{nonce:017}");
+        let fourth_id = format!("4{nonce:017}");
+        for (player_id, name) in [
+            (&first_id, "First Pilot"),
+            (&second_id, "Second Pilot"),
+            (&third_id, "Third Pilot"),
+            (&fourth_id, "Fourth Pilot"),
+        ] {
+            crate::profile::create_test_player(pool.clone(), player_id, name)
+                .await
+                .expect("create consented rivalry profile");
+        }
+
+        assert!(!store.declare_rival(&second_id, &first_id).await.expect("invite first"));
+        assert!(!store.declare_rival(&third_id, &first_id).await.expect("invite second"));
+        let invitations = store.rivalries(&first_id).await.expect("read invitations");
+        let second_invitation = invitations
+            .iter()
+            .find(|record| record.opponent_id == second_id)
+            .expect("invitation from second player")
+            .rivalry_id;
+        let third_invitation = invitations
+            .iter()
+            .find(|record| record.opponent_id == third_id)
+            .expect("invitation from third player")
+            .rivalry_id;
+
+        let lock_key: i64 = sqlx::query_scalar(
+            "SELECT hashtextextended('moonbyte:user:' || $1, 0)",
+        )
+        .bind(&first_id)
+        .fetch_one(&pool)
+        .await
+        .expect("derive first player's advisory lock key");
+        let mut blocker = pool.begin().await.expect("begin lock blocker");
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *blocker)
+            .await
+            .expect("hold first player's advisory lock");
+
+        let deletion = tokio::spawn({
+            let profiles = profiles.clone();
+            let player_id = first_id.clone();
+            async move { profiles.delete_account(&player_id).await }
+        });
+        wait_for_player_lock_waiters(&pool, lock_key, 1).await;
+
+        let declare = tokio::spawn({
+            let store = store.clone();
+            let player_id = first_id.clone();
+            let opponent_id = fourth_id.clone();
+            async move { store.declare_rival(&player_id, &opponent_id).await }
+        });
+        let accept = tokio::spawn({
+            let store = store.clone();
+            let player_id = first_id.clone();
+            async move { store.accept_rival(&player_id, second_invitation).await }
+        });
+        let decline = tokio::spawn({
+            let store = store.clone();
+            let player_id = first_id.clone();
+            async move { store.decline_rival(&player_id, third_invitation).await }
+        });
+        wait_for_player_lock_waiters(&pool, lock_key, 4).await;
+
+        blocker.commit().await.expect("release first player's advisory lock");
+        let deletion = deletion
+            .await
+            .expect("deletion task should finish")
+            .expect("delete first player account");
+        assert!(deletion.profile_removed);
+        assert!(matches!(
+            declare.await.expect("declaration task should finish"),
+            Err(super::WayfarerError::PlayerUnavailable)
+        ));
+        assert!(matches!(
+            accept.await.expect("acceptance task should finish"),
+            Err(super::WayfarerError::PlayerUnavailable)
+        ));
+        assert!(matches!(
+            decline.await.expect("decline task should finish"),
+            Err(super::WayfarerError::PlayerUnavailable)
+        ));
+
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM player_rivalries
+             WHERE player_a_id = $1 OR player_b_id = $1",
+        )
+        .bind(&first_id)
+        .fetch_one(&pool)
+        .await
+        .expect("verify rivalry rows were not recreated");
+        assert_eq!(remaining, 0);
+
+        for player_id in [&second_id, &third_id, &fourth_id] {
+            profiles
+                .delete_account(player_id)
+                .await
+                .expect("clean up remaining rivalry profiles");
+        }
     }
 
     #[test]

@@ -59,6 +59,7 @@ pub const LOCATION_CATALOGUE: [AtlasLocation; 5] = [
 #[derive(Debug)]
 pub enum AtlasError {
     Database(sqlx::Error),
+    ProfileUnavailable,
     UnknownLocation,
     NotReachable,
     UnknownStoredLocation,
@@ -72,6 +73,9 @@ impl fmt::Display for AtlasError {
             Self::Database(_) => {
                 formatter.write_str("The Atlas is temporarily unavailable. Please try again.")
             }
+            Self::ProfileUnavailable => formatter.write_str(
+                "Your Moonbyte profile is no longer available. Review the current Terms and Privacy policies before continuing.",
+            ),
             Self::UnknownLocation => {
                 formatter.write_str("That location is not in the current Atlas catalogue.")
             }
@@ -142,6 +146,7 @@ impl AtlasStore {
     /// Opening the Atlas initializes the player's starting point once.
     pub async fn snapshot(&self, player_id: &str) -> Result<AtlasSnapshot, AtlasError> {
         let mut transaction = self.pool.begin().await?;
+        lock_existing_player(&mut transaction, player_id).await?;
         ensure_starting_point(&mut transaction, player_id).await?;
         transaction.commit().await?;
         self.load_snapshot(player_id).await
@@ -156,6 +161,7 @@ impl AtlasStore {
     ) -> Result<TravelResult, AtlasError> {
         let destination = find_location(destination).ok_or(AtlasError::UnknownLocation)?;
         let mut transaction = self.pool.begin().await?;
+        lock_existing_player(&mut transaction, player_id).await?;
         ensure_starting_point(&mut transaction, player_id).await?;
 
         let current_id: String = sqlx::query_scalar(
@@ -284,6 +290,19 @@ impl AtlasStore {
             available_routes,
         })
     }
+}
+
+
+async fn lock_existing_player(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+) -> Result<(), AtlasError> {
+    crate::database::lock_existing_player(transaction, player_id)
+        .await
+        .map_err(|error| match error {
+            sqlx::Error::RowNotFound => AtlasError::ProfileUnavailable,
+            other => AtlasError::Database(other),
+        })
 }
 
 async fn ensure_starting_point(
@@ -530,8 +549,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .expect("system clock after epoch")
             .as_nanos()
-            % 1_000_000_000_000_000_000;
-        let player_id = format!("atlas-{nonce}");
+            % 100_000_000_000_000_000;
+        let player_id = format!("1{nonce:017}");
         let store = super::AtlasStore::new(pool.clone());
         let profiles = crate::profile::ProfileStore::new(pool.clone());
         crate::profile::create_test_player(pool.clone(), &player_id, "Atlas Test")
@@ -617,5 +636,97 @@ mod tests {
         assert!(deletion.world_state_removed);
         assert_eq!(deletion.atlas_discoveries_removed, 2);
         assert_eq!(deletion.archive_fragments_removed, 2);
+    }
+
+    #[tokio::test]
+    async fn stale_atlas_initialization_and_travel_wait_for_account_deletion() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        use crate::database::{Database, wait_for_player_lock_waiters};
+        use crate::profile::ProfileStore;
+
+        let database_url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL must point to the CI PostgreSQL service");
+        let database = Database::connect(&database_url)
+            .await
+            .expect("connect and migrate PostgreSQL");
+        let pool = database.pool();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos()
+            % 100_000_000_000_000_000;
+        let player_id = format!("2{nonce:017}");
+        crate::profile::create_test_player(pool.clone(), &player_id, "Atlas Deletion Test")
+            .await
+            .expect("create consented player profile");
+
+        let store = super::AtlasStore::new(pool.clone());
+        let profiles = ProfileStore::new(pool.clone());
+        let lock_key: i64 = sqlx::query_scalar(
+            "SELECT hashtextextended('moonbyte:user:' || $1, 0)",
+        )
+        .bind(&player_id)
+        .fetch_one(&pool)
+        .await
+        .expect("derive player advisory lock key");
+
+        let mut blocker = pool.begin().await.expect("begin lock blocker");
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *blocker)
+            .await
+            .expect("hold player advisory lock");
+
+        let deletion = tokio::spawn({
+            let profiles = profiles.clone();
+            let player_id = player_id.clone();
+            async move { profiles.delete_account(&player_id).await }
+        });
+        wait_for_player_lock_waiters(&pool, lock_key, 1).await;
+
+        let snapshot = tokio::spawn({
+            let store = store.clone();
+            let player_id = player_id.clone();
+            async move { store.snapshot(&player_id).await }
+        });
+        let travel = tokio::spawn({
+            let store = store.clone();
+            let player_id = player_id.clone();
+            async move { store.travel(&player_id, "mosslight-grove").await }
+        });
+        wait_for_player_lock_waiters(&pool, lock_key, 3).await;
+
+        blocker.commit().await.expect("release player advisory lock");
+        let deletion = deletion
+            .await
+            .expect("deletion task should finish")
+            .expect("delete player account");
+        assert!(deletion.profile_removed);
+        assert!(matches!(
+            snapshot.await.expect("snapshot task should finish"),
+            Err(super::AtlasError::ProfileUnavailable)
+        ));
+        assert!(matches!(
+            travel.await.expect("travel task should finish"),
+            Err(super::AtlasError::ProfileUnavailable)
+        ));
+
+        let remaining: i64 = sqlx::query_scalar(
+            "SELECT
+                (SELECT count(*) FROM player_profiles WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_world_state WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_atlas_discoveries WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_archive_fragments WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_inventory_items WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_wayfarer_days WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_daily_quests WHERE discord_user_id = $1) +
+                (SELECT count(*) FROM player_quest_rotations WHERE discord_user_id = $1)",
+        )
+        .bind(&player_id)
+        .fetch_one(&pool)
+        .await
+        .expect("verify no Atlas or Wayfarer records were recreated");
+        assert_eq!(remaining, 0);
     }
 }

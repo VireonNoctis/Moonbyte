@@ -65,6 +65,7 @@ Do not include raw message text, tokens, private seeds, full Discord payloads or
 5. A Discord response is sent only after the durable write succeeds. A failed response must not reverse a committed result.
 6. For a handoff spanning multiple tables in one domain, prefer a single transaction. Cross-domain writes require an explicit application service that documents ordering and retry recovery.
 7. Do not hold a transaction across Discord HTTP calls or other slow network operations.
+8. Player-owned mutations acquire the canonical per-player advisory lock before domain rows and re-check profile existence after acquiring it. Multi-player operations lock every participant in stable ID order. A command that passed an earlier consent preflight cannot recreate records after account deletion.
 
 The first release can use in-process Rust application services. A broker, Redis, distributed event stream or standalone event service is not part of the accepted design.
 

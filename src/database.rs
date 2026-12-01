@@ -36,6 +36,63 @@ pub(crate) async fn lock_player(
     Ok(())
 }
 
+
+/// Verify that a player profile still exists inside the caller's transaction.
+pub(crate) async fn require_player(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+) -> Result<(), sqlx::Error> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM player_profiles WHERE discord_user_id = $1)",
+    )
+    .bind(player_id)
+    .fetch_one(&mut **transaction)
+    .await?;
+    if exists {
+        Ok(())
+    } else {
+        Err(sqlx::Error::RowNotFound)
+    }
+}
+
+/// Serialize a player-owned mutation with deletion, then reject stale commands.
+pub(crate) async fn lock_existing_player(
+    transaction: &mut Transaction<'_, Postgres>,
+    player_id: &str,
+) -> Result<(), sqlx::Error> {
+    lock_player(transaction, player_id).await?;
+    require_player(transaction, player_id).await
+}
+
+#[cfg(test)]
+pub(crate) async fn wait_for_player_lock_waiters(
+    pool: &PgPool,
+    lock_key: i64,
+    expected_waiters: i64,
+) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let waiters: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_locks
+                 WHERE locktype = 'advisory' AND NOT granted
+                   AND classid = (($1::bigint >> 32) & 4294967295)::oid
+                   AND objid = ($1::bigint & 4294967295)::oid
+                   AND objsubid = 1",
+            )
+            .bind(lock_key)
+            .fetch_one(pool)
+            .await
+            .expect("inspect advisory lock waiters");
+            if waiters >= expected_waiters {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("player advisory-lock waiters should reach the expected count");
+}
+
 /// PostgreSQL connection pool and ordered schema migrations.
 #[derive(Clone)]
 pub struct Database {
