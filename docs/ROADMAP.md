@@ -13,7 +13,7 @@
 - [x] Graceful Ctrl-C and Unix SIGTERM shutdown with minimised structured tracing.
 - [x] Four playable games and guild-scoped multiplayer lobbies.
 - [x] Numbered Discord board controls for Tic-tac-toe, Connect Four and Memory Match, routed through the authoritative GameRuntime.
-- [x] Player profiles/preferences, versioned policy consent, private data inventory, version 12 export and confirmed deletion; export uses a repeatable-read snapshot and deletion-race coverage is deterministic. Atlas and direct Wayfarer writes serialize against account deletion.
+- [x] Player profiles/preferences, versioned policy consent, private data inventory, version 12 export and confirmed deletion; export uses a repeatable-read snapshot and deletion-race coverage is deterministic. Atlas, direct Wayfarer and Expedition start/join writes serialize against account deletion and re-check profile existence.
 - [x] Completed results, aggregate statistics, five achievements and the earned-only Moonbits ledger.
 - [x] Seventeen Tavern destinations, including the Satchel, Postcard Wall and Workshop.
 - [x] Five-location Atlas, direct-neighbour travel, private Chronicle pages and five account-bound postcards.
@@ -110,3 +110,16 @@ A source implementation is not a release. The project becomes launch-ready only 
 - Profile identity and preference updates now share the same deletion lock and reject stale edits through the current-consent path. Reused the common advisory-lock waiter test helper and added a profile-edit deletion race test.
 
 **Next:** verify the new current-head PostgreSQL race tests and full CI; continue independent privacy/export and Discord interaction review.
+
+
+### 2026-12-01 — Expedition start/join deletion boundary
+
+- Rechecked the account-deletion race in Expedition checkpoint advancement. The regression fixture uses a numeric snowflake-shaped player ID; the existing test still asserts that queued checkpoint advancement re-reads the run after deletion and cannot restore player-owned progression.
+- Found that Expedition start and join took the canonical player advisory lock but relied on the Atlas starting-location row to imply profile existence. After a stale command waited behind account deletion, this produced a misleading `NotAtStart` response rather than an explicit unavailable-player result.
+- Added a typed `PlayerUnavailable` outcome and made start/join call the shared lock-and-profile-existence guard before writing run or participant rows. Added a PostgreSQL regression proving a deleted account cannot start a solo run or join a recruiting group run and leaves no membership row.
+- Updated the Implementation Map and Privacy Policy to document the lock/recheck boundary.
+- Commits: `9024f3a1b6ac3a94a1ecbd22a07698ba842552f3` (Expedition guard, regression and docs), `f6d83c897b17e0b8541ea6300bdac6cc084171cb` (syntax correction after source review).
+- Verification: current-head GitHub Actions run [46621845441](https://github.com/VireonNoctis/Moonbyte/actions/runs/46621845441) is still in progress for source head `f6d83c897b17e0b8541ea6300bdac6cc084171cb`. No local Cargo/PostgreSQL test run is claimed.
+- No migration, new service, database, external dependency or Discord surface was introduced.
+
+**Next:** inspect current-head PostgreSQL/Clippy results; continue the cross-system idempotency, privacy export/deletion and live interaction review.
