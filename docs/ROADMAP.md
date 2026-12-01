@@ -107,5 +107,6 @@ A source implementation is not a release. The project becomes launch-ready only 
 - External gates remain unchanged: Discord application registration/invite, live development-guild interaction tests, production PostgreSQL provisioning/TLS, encrypted off-host backups, monitoring and recovery rehearsal.
 
 - Completed the remaining Atlas and direct Wayfarer writer audit: Atlas initialization/travel and daily quest/rivalry mutations now acquire the canonical account lock and re-check profile existence; rivalry actions lock both participants in stable order. Added deletion-first PostgreSQL race tests for Atlas initialization/travel, quest board/accept/claim and rivalry invite/accept/decline.
+- Profile identity and preference updates now share the same deletion lock and reject stale edits through the current-consent path. Reused the common advisory-lock waiter test helper and added a profile-edit deletion race test.
 
 **Next:** verify the new current-head PostgreSQL race tests and full CI; continue independent privacy/export and Discord interaction review.

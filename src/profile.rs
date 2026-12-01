@@ -35,7 +35,7 @@ impl fmt::Display for ProfileError {
                 formatter.write_str("Visibility must be either public or private.")
             }
             Self::ConsentRequired => {
-                formatter.write_str("Review the current Terms of Service and Privacy Policy, then accept them before creating player data.")
+                formatter.write_str("Review the current Terms of Service and Privacy Policy, then accept them before using Moonbyte player data.")
             }
         }
     }
@@ -440,18 +440,24 @@ impl ProfileStore {
     ) -> Result<PlayerProfile, ProfileError> {
         let display_name = normalise_display_name(display_name)?;
         let bio = normalise_bio(bio)?;
-        sqlx::query(
+        let mut transaction = self.pool.begin().await?;
+        lock_existing_profile(&mut transaction, player_id).await?;
+        let updated = sqlx::query(
             "UPDATE player_profiles SET display_name = $2, bio = $3, updated_at = now() \
              WHERE discord_user_id = $1",
         )
         .bind(player_id)
         .bind(display_name)
         .bind(bio)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
+        if updated.rows_affected() != 1 {
+            return Err(ProfileError::ConsentRequired);
+        }
+        transaction.commit().await?;
         self.get(player_id)
             .await?
-            .ok_or_else(|| ProfileError::Database(sqlx::Error::RowNotFound))
+            .ok_or(ProfileError::ConsentRequired)
     }
 
     pub async fn update_preferences(
@@ -466,7 +472,9 @@ impl ProfileStore {
             "private" => "private",
             _ => return Err(ProfileError::InvalidVisibility),
         };
-        sqlx::query(
+        let mut transaction = self.pool.begin().await?;
+        lock_existing_profile(&mut transaction, player_id).await?;
+        let updated = sqlx::query(
             "UPDATE player_profiles SET visibility = $2, show_statistics = $3, \
              quiet_mode = $4, updated_at = now() WHERE discord_user_id = $1",
         )
@@ -474,11 +482,15 @@ impl ProfileStore {
         .bind(visibility)
         .bind(show_statistics)
         .bind(quiet_mode)
-        .execute(&self.pool)
+        .execute(&mut *transaction)
         .await?;
+        if updated.rows_affected() != 1 {
+            return Err(ProfileError::ConsentRequired);
+        }
+        transaction.commit().await?;
         self.get(player_id)
             .await?
-            .ok_or_else(|| ProfileError::Database(sqlx::Error::RowNotFound))
+            .ok_or(ProfileError::ConsentRequired)
     }
 
     pub async fn inventory(&self, player_id: &str) -> Result<ProfileInventory, ProfileError> {
@@ -1604,6 +1616,18 @@ pub(crate) async fn create_test_player(
         .await?)
 }
 
+async fn lock_existing_profile(
+    transaction: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    player_id: &str,
+) -> Result<(), ProfileError> {
+    crate::database::lock_existing_player(transaction, player_id)
+        .await
+        .map_err(|error| match error {
+            sqlx::Error::RowNotFound => ProfileError::ConsentRequired,
+            other => ProfileError::Database(other),
+        })
+}
+
 fn normalise_display_name(value: &str) -> Result<String, ProfileError> {
     let value = value.trim();
     if value.is_empty() || value.chars().count() > 32 || value.chars().any(char::is_control) {
@@ -1668,7 +1692,7 @@ mod tests {
 
 #[cfg(test)]
 mod postgres_tests {
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::{
         atlas::AtlasStore,
@@ -1969,34 +1993,6 @@ mod postgres_tests {
         assert_eq!(wallet.ledger_entries, 1);
     }
 
-    async fn wait_for_player_advisory_waiters(
-        pool: &sqlx::PgPool,
-        lock_key: i64,
-        expected_waiters: i64,
-    ) {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let waiters: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM pg_locks \
-                     WHERE locktype = 'advisory' \
-                       AND classid = (($1::bigint >> 32) & 4294967295)::oid \
-                       AND objid = ($1::bigint & 4294967295)::oid \
-                       AND objsubid = 1 AND NOT granted",
-                )
-                .bind(lock_key)
-                .fetch_one(pool)
-                .await
-                .expect("inspect PostgreSQL advisory-lock waiters");
-                if waiters >= expected_waiters {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("expected profile operations to queue behind the held advisory lock");
-    }
-
     #[tokio::test]
     async fn in_flight_profile_creation_cannot_recreate_data_after_account_deletion() {
         let database_url = std::env::var("DATABASE_URL")
@@ -2045,7 +2041,7 @@ mod postgres_tests {
         let deletion_player_id = player_id.clone();
         let deletion =
             tokio::spawn(async move { deletion_store.delete_account(&deletion_player_id).await });
-        wait_for_player_advisory_waiters(&pool, lock_key, 1).await;
+        crate::database::wait_for_player_lock_waiters(&pool, lock_key, 1).await;
 
         let creation_store = store.clone();
         let creation_player_id = player_id.clone();
@@ -2054,7 +2050,7 @@ mod postgres_tests {
                 .get_or_create(&creation_player_id, "Late Command")
                 .await
         });
-        wait_for_player_advisory_waiters(&pool, lock_key, 2).await;
+        crate::database::wait_for_player_lock_waiters(&pool, lock_key, 2).await;
 
         // Releasing the blocker preserves PostgreSQL's lock queue order: deletion
         // commits first, then the stale creation re-checks consent and is rejected.
@@ -2090,4 +2086,98 @@ mod postgres_tests {
             "deletion must not be undone by the stale command"
         );
     }
+
+
+    #[tokio::test]
+    async fn profile_edits_wait_for_account_deletion_and_require_current_consent() {
+        let database_url = std::env::var("DATABASE_URL")
+            .expect("DATABASE_URL must point to the CI PostgreSQL service");
+        let database = Database::connect(&database_url)
+            .await
+            .expect("connect and migrate PostgreSQL");
+        let pool = database.pool();
+        let store = ProfileStore::new(pool.clone());
+        let consents = ConsentStore::new(pool.clone());
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos()
+            % 100_000_000_000_000_000;
+        let player_id = format!("5{nonce:017}");
+        crate::profile::create_test_player(pool.clone(), &player_id, "Profile Edit Race")
+            .await
+            .expect("create consented profile");
+        assert!(
+            consents.is_current(&player_id).await.expect("consent preflight"),
+            "both profile edit commands have passed the consent preflight"
+        );
+
+        let lock_key: i64 =
+            sqlx::query_scalar("SELECT hashtextextended('moonbyte:user:' || $1, 0)")
+                .bind(&player_id)
+                .fetch_one(&pool)
+                .await
+                .expect("derive player advisory lock key");
+        let mut blocker = pool.begin().await.expect("begin lock blocker");
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *blocker)
+            .await
+            .expect("hold player advisory lock");
+
+        let deletion = tokio::spawn({
+            let store = store.clone();
+            let player_id = player_id.clone();
+            async move { store.delete_account(&player_id).await }
+        });
+        crate::database::wait_for_player_lock_waiters(&pool, lock_key, 1).await;
+
+        let identity = tokio::spawn({
+            let store = store.clone();
+            let player_id = player_id.clone();
+            async move {
+                store
+                    .update_identity(&player_id, "Late Identity", "Late bio")
+                    .await
+            }
+        });
+        let preferences = tokio::spawn({
+            let store = store.clone();
+            let player_id = player_id.clone();
+            async move {
+                store
+                    .update_preferences(&player_id, "private", false, true)
+                    .await
+            }
+        });
+        crate::database::wait_for_player_lock_waiters(&pool, lock_key, 3).await;
+
+        blocker
+            .commit()
+            .await
+            .expect("release player advisory lock");
+        let deletion = deletion
+            .await
+            .expect("deletion task should finish")
+            .expect("delete player account");
+        assert!(deletion.profile_removed);
+        assert!(deletion.consent_record_removed);
+        assert!(matches!(
+            identity.await.expect("identity task should finish"),
+            Err(ProfileError::ConsentRequired)
+        ));
+        assert!(matches!(
+            preferences.await.expect("preferences task should finish"),
+            Err(ProfileError::ConsentRequired)
+        ));
+        assert!(
+            store.get(&player_id).await.expect("read final profile").is_none(),
+            "a stale profile edit must not recreate or expose the deleted profile"
+        );
+        assert!(
+            !consents.is_current(&player_id).await.expect("read final consent"),
+            "profile edits must not restore deleted consent"
+        );
+    }
+
 }
