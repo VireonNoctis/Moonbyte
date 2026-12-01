@@ -309,10 +309,7 @@ mod postgres_tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::{
-        atlas::AtlasStore,
-        consent::ConsentStore,
-        database::Database,
-        expedition::ExpeditionStore,
+        atlas::AtlasStore, consent::ConsentStore, database::Database, expedition::ExpeditionStore,
         profile::ProfileStore,
     };
 
@@ -641,17 +638,17 @@ mod postgres_tests {
 
         let deletion_profiles = profiles.clone();
         let deletion_player = player_id.clone();
-        let deletion = tokio::spawn(async move {
-            deletion_profiles.delete_account(&deletion_player).await
-        });
+        let deletion =
+            tokio::spawn(async move { deletion_profiles.delete_account(&deletion_player).await });
         wait_for_project_lock_waiters(&pool, lock_key, 1).await;
 
         let joining_projects = projects.clone();
         let joining_guild = guild_id.clone();
         let joining_player = player_id.clone();
-        let joining = tokio::spawn(async move {
-            joining_projects.join(&joining_guild, &joining_player).await
-        });
+        let joining =
+            tokio::spawn(
+                async move { joining_projects.join(&joining_guild, &joining_player).await },
+            );
         wait_for_project_lock_waiters(&pool, lock_key, 2).await;
 
         blocker
