@@ -1,0 +1,15 @@
+# Moonbyte engineering execution journal
+
+This file records verified engineering work on the existing Moonbyte pull request. It is not a feature roadmap or a claim of release readiness.
+
+## 2026-12-02 — Session leave and account-deletion ordering
+
+- Reverified PR #3 is open and unmerged on `feat/player-foundation-privacy-ecosystem`, targeting `main`, at source head `232902d3c6b5f2c46712e228215521ac4ef4a7c3`.
+- Re-read the repository instructions, current implementation map, architecture, command reference, game catalogue, fairness/privacy/operations contracts, accepted ADRs 0001–0013 and the relevant World Loom integration contract. The tracked tree has only the root `AGENTS.md`; no nested instructions, `GAME_RUNTIME.md` or `ECONOMY_AND_VAULTS.md` file exists on this head.
+- Found that `GameRuntime::leave` locked the session row without first acquiring the canonical per-player advisory lock. Account deletion uses player → session ordering. The old leave path did not recreate deleted data, but it bypassed the documented serialization contract and could complete while deletion was queued.
+- Changed leave to acquire `database::lock_existing_player` before locking the session row. A stale leave after deletion now returns the typed `PlayerNotReady` result instead of mutating a removed session.
+- Added a PostgreSQL regression that queues deletion first and leave second behind the same advisory lock, then verifies deletion wins and the stale leave is rejected. Updated the Architecture and Implementation Map contracts.
+- Current-head CI on the pre-change head passed: run [46622397136](https://github.com/VireonNoctis/Moonbyte/actions/runs/46622397136) — repository validation, validator tests, shell checks, Rust formatting, PostgreSQL-backed workspace tests, backup/restore round-trip and Clippy. The new commit still requires its own Actions verification; no local Cargo/PostgreSQL test run is claimed.
+- No migration, dependency, language, database, Discord command surface or web client was introduced.
+
+**Next:** verify the new deletion/leave race test on current-head CI; continue auditing session recovery, privacy export/deletion and cross-domain idempotency.

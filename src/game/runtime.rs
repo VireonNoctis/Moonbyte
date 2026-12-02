@@ -289,6 +289,12 @@ impl GameRuntime {
         guild_id: Option<&str>,
     ) -> Result<SessionSnapshot, GameRuntimeError> {
         let mut transaction = self.pool.begin().await?;
+        crate::database::lock_existing_player(&mut transaction, player_id)
+            .await
+            .map_err(|error| match error {
+                sqlx::Error::RowNotFound => GameRuntimeError::PlayerNotReady,
+                other => GameRuntimeError::Database(other),
+            })?;
         let mut session = load_for_update(&mut transaction, session_id).await?;
         if session.guild_id() != guild_id {
             return Err(GameError::WrongGuild.into());
@@ -1109,5 +1115,73 @@ mod tests {
             .await
             .expect("list sessions after concurrent starts");
         assert_eq!(active.len(), 10);
+    }
+
+    #[tokio::test]
+    async fn leaving_waits_for_account_deletion_before_mutating_a_session() {
+        use crate::database::{Database, wait_for_player_lock_waiters};
+        use crate::profile::ProfileStore;
+
+        let runtime = runtime().await;
+        let profiles = ProfileStore::new(runtime.pool.clone());
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let player_id = format!("leave-{nonce}");
+        let session = runtime
+            .start(GameKind::MemoryMatch, &player_id, None)
+            .await
+            .expect("start a private session");
+
+        let lock_key: i64 =
+            sqlx::query_scalar("SELECT hashtextextended('moonbyte:user:' || $1, 0)")
+                .bind(&player_id)
+                .fetch_one(&runtime.pool)
+                .await
+                .expect("derive the player advisory lock key");
+        let mut blocker = runtime.pool.begin().await.expect("begin lock blocker");
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(lock_key)
+            .execute(&mut *blocker)
+            .await
+            .expect("hold the player advisory lock");
+
+        let deletion = tokio::spawn({
+            let profiles = profiles.clone();
+            let player_id = player_id.clone();
+            async move { profiles.delete_account(&player_id).await }
+        });
+        wait_for_player_lock_waiters(&runtime.pool, lock_key, 1).await;
+
+        let leaving = tokio::spawn({
+            let runtime = runtime.clone();
+            let player_id = player_id.clone();
+            let session_id = session.id.clone();
+            async move { runtime.leave(&session_id, &player_id, None).await }
+        });
+        wait_for_player_lock_waiters(&runtime.pool, lock_key, 2).await;
+
+        blocker
+            .commit()
+            .await
+            .expect("release queued account operations");
+        let deletion = deletion
+            .await
+            .expect("join account deletion")
+            .expect("delete the player account");
+        assert!(deletion.profile_removed);
+
+        assert!(matches!(
+            leaving.await.expect("join leave operation"),
+            Err(GameRuntimeError::PlayerNotReady)
+        ));
+        let session_exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM game_sessions WHERE session_id = $1)")
+                .bind(&session.id)
+                .fetch_one(&runtime.pool)
+                .await
+                .expect("inspect deleted session");
+        assert!(!session_exists);
     }
 }
