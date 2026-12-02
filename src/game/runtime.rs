@@ -1119,7 +1119,7 @@ mod tests {
 
     #[tokio::test]
     async fn leaving_waits_for_account_deletion_before_mutating_a_session() {
-        use crate::database::{Database, wait_for_player_lock_waiters};
+        use crate::database::wait_for_player_lock_waiters;
         use crate::profile::ProfileStore;
 
         let runtime = runtime().await;
