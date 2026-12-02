@@ -1023,7 +1023,6 @@ mod tests {
             .expect("remove test player data");
     }
 
-
     #[tokio::test]
     async fn daily_quest_and_journey_dates_are_utc_not_session_local() {
         use crate::{database::Database, profile::ProfileStore};
@@ -1046,12 +1045,11 @@ mod tests {
         crate::database::lock_player(&mut transaction, &player_id)
             .await
             .expect("lock player progress");
-        let utc_hour: i32 = sqlx::query_scalar(
-            "SELECT EXTRACT(HOUR FROM (now() AT TIME ZONE 'UTC'))::int",
-        )
-        .fetch_one(&mut *transaction)
-        .await
-        .expect("read UTC hour");
+        let utc_hour: i32 =
+            sqlx::query_scalar("SELECT EXTRACT(HOUR FROM (now() AT TIME ZONE 'UTC'))::int")
+                .fetch_one(&mut *transaction)
+                .await
+                .expect("read UTC hour");
         let local_zone = if utc_hour >= 12 {
             "Pacific/Kiritimati"
         } else {
@@ -1063,12 +1061,11 @@ mod tests {
             .await
             .expect("set a session timezone on the opposite calendar date");
 
-        let (utc_day, local_day): (String, String) = sqlx::query_as(
-            "SELECT (now() AT TIME ZONE 'UTC')::date::text, CURRENT_DATE::text",
-        )
-        .fetch_one(&mut *transaction)
-        .await
-        .expect("read UTC and session-local dates");
+        let (utc_day, local_day): (String, String) =
+            sqlx::query_as("SELECT (now() AT TIME ZONE 'UTC')::date::text, CURRENT_DATE::text")
+                .fetch_one(&mut *transaction)
+                .await
+                .expect("read UTC and session-local dates");
         assert_ne!(
             utc_day, local_day,
             "the fixture must exercise a different session-local calendar date"
