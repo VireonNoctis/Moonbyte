@@ -21,3 +21,12 @@ This file records verified engineering work on the existing Moonbyte pull reques
 - Current-head CI runs [46848351754](https://github.com/VireonNoctis/Moonbyte/actions/runs/46848351754) and [46848342037](https://github.com/VireonNoctis/Moonbyte/actions/runs/46848342037) both completed successfully on `d25edbeee465f2088af81f83ecfff4e4bffac1a6`.
 - Verified job steps include repository configuration validation, validator helper tests, operational shell checks, Rust formatting, PostgreSQL-backed workspace tests, backup/restore round-trip and Clippy with warnings denied.
 - No local Cargo or PostgreSQL test run is claimed.
+
+
+## 2026-12-02 — UTC-stable Wayfarer day boundaries
+
+- The product's daily calendar is intended to be stable, but the Wayfarer quest board, rotation rows, progress filters and journey-day inserts used PostgreSQL `CURRENT_DATE`. That value follows the connection's session timezone, so deployments with a non-UTC PostgreSQL timezone could show a different daily board or split progress at a different boundary from the documented UTC calendar.
+- Changed daily quest rotation, board reads, acceptance, progress and journey-day writes to use the UTC date explicitly. The rotation computes one UTC date inside its transaction and binds that same date to the seed and quest rows.
+- Added a PostgreSQL regression that sets the transaction session timezone to a deliberately different calendar date, then verifies rotation rows, active objective progress and journey-day records all remain on the UTC date.
+- Updated the Implementation Map and Fairness contract. No migration, reward, objective definition, database, Discord surface or economy rule changed.
+- Verification: implementation is committed to the existing PR branch; current-head GitHub Actions must pass before this change is marked VERIFIED. No local Cargo/PostgreSQL test run is claimed.

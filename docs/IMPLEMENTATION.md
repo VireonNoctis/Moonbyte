@@ -74,7 +74,7 @@ Vault panels use the shared private title-panel builder. Slash invocations expos
 
 ### Wayfarer and social progress
 
-- Three optional daily objectives are selected from a fixed seven-objective catalogue covering game play, first-time Atlas discovery, Workshop crafting and completed Expeditions.
+- Three optional daily objectives are selected from a fixed seven-objective catalogue covering game play, first-time Atlas discovery, Workshop crafting and completed Expeditions. Quest rotation, progress and cumulative journey-day boundaries use the UTC calendar date, independent of the PostgreSQL session timezone.
 - Quest acceptance is explicit; rewards are fixed, disclosed and claimed through the immutable wallet ledger.
 - Rotation uses a PostgreSQL UUID seed and domain-separated SHA-512 derivation with unbiased selection. The private seed is not exported.
 - Journey days are cumulative and never reset after absence. Successful first-time crafts and completed authored Expeditions update the same daily activity record and their optional quest in the same source transaction.

@@ -178,7 +178,7 @@ impl WayfarerStore {
              q.reward_moonbits, r.commitment_sha512 \
              FROM player_daily_quests q \
              JOIN player_quest_rotations r USING (discord_user_id, quest_date) \
-             WHERE q.discord_user_id = $1 AND q.quest_date = CURRENT_DATE \
+             WHERE q.discord_user_id = $1 AND q.quest_date = (now() AT TIME ZONE 'UTC')::date \
              ORDER BY q.created_at ASC, q.quest_id ASC",
         )
         .bind(player_id)
@@ -215,7 +215,7 @@ impl WayfarerStore {
         ensure_daily_quests(&mut transaction, player_id).await?;
         let changed = sqlx::query(
             "UPDATE player_daily_quests SET status = 'active', updated_at = now() \
-             WHERE discord_user_id = $1 AND quest_date = CURRENT_DATE \
+             WHERE discord_user_id = $1 AND quest_date = (now() AT TIME ZONE 'UTC')::date \
                AND quest_id = $2 AND status = 'available'",
         )
         .bind(player_id)
@@ -679,14 +679,15 @@ async fn ensure_daily_quests(
     transaction: &mut Transaction<'_, Postgres>,
     player_id: &str,
 ) -> Result<(), sqlx::Error> {
-    let day: String = sqlx::query_scalar("SELECT CURRENT_DATE::text")
+    let day: String = sqlx::query_scalar("SELECT (now() AT TIME ZONE 'UTC')::date::text")
         .fetch_one(&mut **transaction)
         .await?;
     let stored_seed: Option<String> = sqlx::query_scalar(
         "SELECT rotation_seed FROM player_quest_rotations \
-         WHERE discord_user_id = $1 AND quest_date = CURRENT_DATE FOR UPDATE",
+         WHERE discord_user_id = $1 AND quest_date = $2::date FOR UPDATE",
     )
     .bind(player_id)
+    .bind(&day)
     .fetch_optional(&mut **transaction)
     .await?;
 
@@ -701,18 +702,20 @@ async fn ensure_daily_quests(
         sqlx::query(
             "INSERT INTO player_quest_rotations \
              (discord_user_id, quest_date, rotation_seed, commitment_sha512) \
-             VALUES ($1, CURRENT_DATE, $2, $3) ON CONFLICT DO NOTHING",
+             VALUES ($1, $2::date, $3, $4) ON CONFLICT DO NOTHING",
         )
         .bind(player_id)
+        .bind(&day)
         .bind(&seed)
         .bind(fingerprint)
         .execute(&mut **transaction)
         .await?;
         sqlx::query_scalar(
             "SELECT rotation_seed FROM player_quest_rotations \
-             WHERE discord_user_id = $1 AND quest_date = CURRENT_DATE",
+             WHERE discord_user_id = $1 AND quest_date = $2::date",
         )
         .bind(player_id)
+        .bind(&day)
         .fetch_one(&mut **transaction)
         .await?
     };
@@ -722,9 +725,10 @@ async fn ensure_daily_quests(
         sqlx::query(
             "INSERT INTO player_daily_quests \
              (discord_user_id, quest_date, quest_id, target, reward_moonbits) \
-             VALUES ($1, CURRENT_DATE, $2, $3, $4) ON CONFLICT DO NOTHING",
+             VALUES ($1, $2::date, $3, $4, $5) ON CONFLICT DO NOTHING",
         )
         .bind(player_id)
+        .bind(&day)
         .bind(quest_id)
         .bind(definition.target)
         .bind(definition.reward_moonbits)
@@ -747,7 +751,7 @@ async fn record_activity_day(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO player_wayfarer_days (discord_user_id, activity_date) \
-         VALUES ($1, CURRENT_DATE) ON CONFLICT DO NOTHING",
+         VALUES ($1, (now() AT TIME ZONE 'UTC')::date) ON CONFLICT DO NOTHING",
     )
     .bind(player_id)
     .execute(&mut **transaction)
@@ -770,7 +774,7 @@ async fn progress_active_quests(
     let rows = sqlx::query_as::<_, (String, i16, i16, Vec<String>)>(
         "SELECT quest_id, progress, target, completed_game_ids \
          FROM player_daily_quests WHERE discord_user_id = $1 \
-           AND quest_date = CURRENT_DATE AND status = 'active' FOR UPDATE",
+           AND quest_date = (now() AT TIME ZONE 'UTC')::date AND status = 'active' FOR UPDATE",
     )
     .bind(player_id)
     .fetch_all(&mut **transaction)
@@ -806,7 +810,7 @@ async fn progress_active_quests(
             "UPDATE player_daily_quests SET progress = $3, completed_game_ids = $4, \
              status = $5, completed_at = CASE WHEN $5 = 'completed' \
              THEN COALESCE(completed_at, now()) ELSE completed_at END, updated_at = now() \
-             WHERE discord_user_id = $1 AND quest_date = CURRENT_DATE AND quest_id = $2 \
+             WHERE discord_user_id = $1 AND quest_date = (now() AT TIME ZONE 'UTC')::date AND quest_id = $2 \
                AND status = 'active'",
         )
         .bind(player_id)
@@ -988,7 +992,7 @@ mod tests {
             .expect("accept quest");
         sqlx::query(
             "UPDATE player_daily_quests SET progress = target, status = 'completed', completed_at = now() \
-             WHERE discord_user_id = $1 AND quest_date = CURRENT_DATE AND quest_id = $2",
+             WHERE discord_user_id = $1 AND quest_date = (now() AT TIME ZONE 'UTC')::date AND quest_id = $2",
         )
         .bind(&player_id)
         .bind(&quest.id)
@@ -1017,6 +1021,116 @@ mod tests {
             .delete_account(&player_id)
             .await
             .expect("remove test player data");
+    }
+
+
+    #[tokio::test]
+    async fn daily_quest_and_journey_dates_are_utc_not_session_local() {
+        use crate::{database::Database, profile::ProfileStore};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let url = std::env::var("DATABASE_URL").expect("PostgreSQL integration test database");
+        let database = Database::connect(&url).await.expect("connect and migrate");
+        let pool = database.pool();
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+            % 100_000_000_000_000_000;
+        let player_id = format!("1{nonce:017}");
+        crate::profile::create_test_player(pool.clone(), &player_id, "UTC Quest Tester")
+            .await
+            .expect("create consented profile");
+
+        let mut transaction = pool.begin().await.expect("begin UTC date test");
+        crate::database::lock_player(&mut transaction, &player_id)
+            .await
+            .expect("lock player progress");
+        let utc_hour: i32 = sqlx::query_scalar(
+            "SELECT EXTRACT(HOUR FROM (now() AT TIME ZONE 'UTC'))::int",
+        )
+        .fetch_one(&mut *transaction)
+        .await
+        .expect("read UTC hour");
+        let local_zone = if utc_hour >= 12 {
+            "Pacific/Kiritimati"
+        } else {
+            "Etc/GMT+12"
+        };
+        let _: String = sqlx::query_scalar("SELECT set_config('TimeZone', $1, true)")
+            .bind(local_zone)
+            .fetch_one(&mut *transaction)
+            .await
+            .expect("set a session timezone on the opposite calendar date");
+
+        let (utc_day, local_day): (String, String) = sqlx::query_as(
+            "SELECT (now() AT TIME ZONE 'UTC')::date::text, CURRENT_DATE::text",
+        )
+        .fetch_one(&mut *transaction)
+        .await
+        .expect("read UTC and session-local dates");
+        assert_ne!(
+            utc_day, local_day,
+            "the fixture must exercise a different session-local calendar date"
+        );
+
+        super::ensure_daily_quests(&mut transaction, &player_id)
+            .await
+            .expect("create the UTC quest rotation");
+        super::record_activity_day(&mut transaction, &player_id)
+            .await
+            .expect("record the UTC journey day");
+        sqlx::query(
+            "INSERT INTO player_daily_quests
+                (discord_user_id, quest_date, quest_id, status, progress, target, reward_moonbits)
+             VALUES ($1, $2::date, 'play_one_game', 'active', 0, 1, 5)
+             ON CONFLICT (discord_user_id, quest_date, quest_id) DO UPDATE SET
+                status = 'active', progress = 0, target = 1, reward_moonbits = 5,
+                completed_at = NULL, claimed_at = NULL, completed_game_ids = '{}'::text[]",
+        )
+        .bind(&player_id)
+        .bind(&utc_day)
+        .execute(&mut *transaction)
+        .await
+        .expect("prepare one active UTC-dated objective");
+        super::progress_active_quests(
+            &mut transaction,
+            &player_id,
+            super::QuestEvent::Game {
+                game_id: "tic-tac-toe",
+                won: false,
+            },
+        )
+        .await
+        .expect("advance the active UTC objective");
+
+        let (quest_day, progress, status): (String, i16, String) = sqlx::query_as(
+            "SELECT quest_date::text, progress, status FROM player_daily_quests
+             WHERE discord_user_id = $1 AND quest_date = $2::date AND quest_id = 'play_one_game'",
+        )
+        .bind(&player_id)
+        .bind(&utc_day)
+        .fetch_one(&mut *transaction)
+        .await
+        .expect("read progressed UTC objective");
+        let activity_day: String = sqlx::query_scalar(
+            "SELECT activity_date::text FROM player_wayfarer_days WHERE discord_user_id = $1",
+        )
+        .bind(&player_id)
+        .fetch_one(&mut *transaction)
+        .await
+        .expect("read UTC journey day");
+
+        assert_eq!(quest_day, utc_day);
+        assert_eq!(progress, 1);
+        assert_eq!(status, "completed");
+        assert_eq!(activity_day, utc_day);
+
+        transaction.commit().await.expect("commit UTC date test");
+        ProfileStore::new(pool)
+            .delete_account(&player_id)
+            .await
+            .expect("remove UTC test player");
     }
 
     #[tokio::test]

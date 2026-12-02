@@ -40,7 +40,7 @@ For a future mode that accepts player contributions, freeze the ordered particip
 - Inject entropy providers into tests and verify known test vectors.
 - Never call a non-cryptographic PRNG a cryptographic source.
 
-The daily quest rotation is a separate feature: PostgreSQL supplies a UUID seed, then domain-separated SHA-512 digests and rejection sampling select the daily objectives. Its fingerprint is only a rotation label, not proof of a fair game outcome.
+The daily quest rotation is a separate feature: PostgreSQL supplies a UUID seed, then domain-separated SHA-512 digests and rejection sampling select the daily objectives for the UTC calendar date, independent of the database session timezone. Its fingerprint is only a rotation label, not proof of a fair game outcome.
 
 ## 5. Reveal and verification
 
