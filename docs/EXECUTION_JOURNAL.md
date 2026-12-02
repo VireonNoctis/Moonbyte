@@ -13,3 +13,11 @@ This file records verified engineering work on the existing Moonbyte pull reques
 - No migration, dependency, language, database, Discord command surface or web client was introduced.
 
 **Next:** verify the new deletion/leave race test on current-head CI; continue auditing session recovery, privacy export/deletion and cross-domain idempotency.
+
+
+## Verification update — 2026-12-02
+
+- Implementation commit: `d44e1736c80cd46d39e7375d31b594be1140c425`; unused-import cleanup: `d25edbeee465f2088af81f83ecfff4e4bffac1a6` (current head).
+- Current-head CI runs [46848351754](https://github.com/VireonNoctis/Moonbyte/actions/runs/46848351754) and [46848342037](https://github.com/VireonNoctis/Moonbyte/actions/runs/46848342037) both completed successfully on `d25edbeee465f2088af81f83ecfff4e4bffac1a6`.
+- Verified job steps include repository configuration validation, validator helper tests, operational shell checks, Rust formatting, PostgreSQL-backed workspace tests, backup/restore round-trip and Clippy with warnings denied.
+- No local Cargo or PostgreSQL test run is claimed.
