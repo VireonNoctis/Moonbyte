@@ -33,3 +33,12 @@ This file records verified engineering work on the existing Moonbyte pull reques
 
 
 - CI follow-up: GitHub Actions run [46851787081](https://github.com/VireonNoctis/Moonbyte/actions/runs/46851787081) stopped at `cargo fmt --all -- --check`; the only reported issue was formatting in the new regression test. Corrected the exact rustfmt diff without changing behavior. A fresh current-head run is required for PostgreSQL tests and Clippy.
+
+## 2026-12-04 — Valid Discord snowflake in Expedition deletion-race fixture
+
+- Rechecked the named regression `checkpoint_advancement_waits_for_member_deletion_before_writing_progress`. Its synthetic player ID was Unix nanoseconds since epoch: numeric and within the current database constraint, but not a Discord snowflake.
+- Replaced it with a timestamp-derived Discord snowflake: milliseconds since the Discord epoch occupy the high timestamp bits and the nanosecond remainder supplies a bounded 22-bit sequence. This preserves uniqueness for the test while exercising the same identifier shape as production Discord IDs. No production validation or database constraint was weakened.
+- Commit: `edf8efddc039d203c4612f3c3ce2281163d55865`.
+- Verification: committed to the existing PR branch. Exact-head CI was triggered by the push and must be inspected before marking the regression VERIFIED. No local Cargo/PostgreSQL test run is claimed.
+- Next: inspect exact-head CI, then continue account deletion/export and domain-event idempotency audits.
+
