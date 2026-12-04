@@ -42,3 +42,6 @@ This file records verified engineering work on the existing Moonbyte pull reques
 - Verification: committed to the existing PR branch. Exact-head CI was triggered by the push and must be inspected before marking the regression VERIFIED. No local Cargo/PostgreSQL test run is claimed.
 - Next: inspect exact-head CI, then continue account deletion/export and domain-event idempotency audits.
 
+
+- CI correction: the first PR run [47297031833](https://github.com/VireonNoctis/Moonbyte/actions/runs/47297031833) reached `cargo fmt --all -- --check` and failed only on one rustfmt line-wrap in the new fixture; PostgreSQL tests, backup/restore and Clippy were skipped by the workflow after that failure. Applied the exact formatter diff in `3910bb7fed3cad3e5a2f3cc7e47a7e198134e803`. A new current-head run is required; the earlier failure is not counted as a pass.
+
