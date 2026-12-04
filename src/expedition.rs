@@ -1446,11 +1446,22 @@ mod tests {
         let profiles = ProfileStore::new(pool.clone());
         let atlas = AtlasStore::new(pool.clone());
         let store = super::ExpeditionStore::new(pool.clone());
-        let nonce = SystemTime::now()
+        const DISCORD_EPOCH_MILLIS: u128 = 1_420_070_400_000;
+        const SNOWFLAKE_SEQUENCE_MASK: u64 = (1 << 22) - 1;
+        let elapsed = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .expect("system clock after epoch")
-            .as_nanos();
-        let player_id = nonce.to_string();
+            .expect("system clock after epoch");
+        let timestamp = elapsed
+            .as_millis()
+            .checked_sub(DISCORD_EPOCH_MILLIS)
+            .expect("test clock must be after the Discord epoch");
+        let timestamp = u64::try_from(timestamp)
+            .expect("Discord snowflake timestamp must fit in 64 bits");
+        let snowflake = timestamp
+            .checked_shl(22)
+            .expect("Discord snowflake timestamp must fit its high bits")
+            | (u64::from(elapsed.subsec_nanos()) & SNOWFLAKE_SEQUENCE_MASK);
+        let player_id = snowflake.to_string();
 
         crate::profile::create_test_player(pool.clone(), &player_id, "Expedition Deletion")
             .await
