@@ -1455,8 +1455,8 @@ mod tests {
             .as_millis()
             .checked_sub(DISCORD_EPOCH_MILLIS)
             .expect("test clock must be after the Discord epoch");
-        let timestamp = u64::try_from(timestamp)
-            .expect("Discord snowflake timestamp must fit in 64 bits");
+        let timestamp =
+            u64::try_from(timestamp).expect("Discord snowflake timestamp must fit in 64 bits");
         let snowflake = timestamp
             .checked_shl(22)
             .expect("Discord snowflake timestamp must fit its high bits")
