@@ -16,7 +16,23 @@ jobs:
   validate:
     name: Repository validation
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: moonbyte
+          POSTGRES_USER: moonbyte
+          POSTGRES_PASSWORD: moonbyte
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U moonbyte -d moonbyte"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      DATABASE_URL: postgres://moonbyte:moonbyte@localhost:5432/moonbyte
     steps:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,17 +42,46 @@ jobs:
       - name: Validate repository configuration
         run: python3 scripts/validate.py
 
+      - name: Test repository validation helpers
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+
       - name: Install stable Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master at 2026-10-16
         with:
           toolchain: stable
           components: clippy, rustfmt
 
+      - name: Resolve and generate the committed dependency lock
+        run: cargo generate-lockfile
+
+      - name: Upload resolved Cargo.lock for commit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: moonbyte-cargo-lock
+          path: Cargo.lock
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Check operational shell scripts
+        run: bash -n scripts/backup-postgres.sh scripts/restore-postgres.sh
+
+      - name: Report Rust compiler version
+        run: rustc --version --verbose
+
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
 
-      - name: Test Rust workspace
+      - name: Test Rust workspace against PostgreSQL
         run: cargo test --workspace --locked
+
+      - name: Verify PostgreSQL backup and restore round-trip
+        run: |
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            -e DATABASE_URL="$DATABASE_URL" \
+            -e MOONBYTE_RESTORE_TEST_DATABASE_URL="${DATABASE_URL%/*}/moonbyte_restore_test" \
+            postgres:17-alpine sh -ec 'apk add --no-cache bash >/dev/null && bash scripts/test-backup-restore.sh'
 
       - name: Check Rust code with Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
