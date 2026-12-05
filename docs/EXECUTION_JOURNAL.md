@@ -45,3 +45,11 @@ This file records verified engineering work on the existing Moonbyte pull reques
 
 - CI correction: the first PR run [47297031833](https://github.com/VireonNoctis/Moonbyte/actions/runs/47297031833) reached `cargo fmt --all -- --check` and failed only on one rustfmt line-wrap in the new fixture; PostgreSQL tests, backup/restore and Clippy were skipped by the workflow after that failure. Applied the exact formatter diff in `3910bb7fed3cad3e5a2f3cc7e47a7e198134e803`. A new current-head run is required; the earlier failure is not counted as a pass.
 
+
+
+## 2026-12-05 — Current-head CI and Expedition deletion-race recheck
+
+- Reverified PR #3 remains open and unmerged on `feat/player-foundation-privacy-ecosystem`, targeting `main`, at head `ddf62a981bf1271ddd52c72625a735ad2fad45b0` before this audit.
+- Exact-head GitHub Actions run [47297241656](https://github.com/VireonNoctis/Moonbyte/actions/runs/47297241656) completed successfully. Its repository-validation job passed configuration validation, validator helper tests, shell-script checks, Rust formatting, PostgreSQL-backed workspace tests, backup/restore round-trip and Clippy.
+- Re-read `checkpoint_advancement_waits_for_member_deletion_before_writing_progress`. The fixture now derives a numeric Discord snowflake from milliseconds since the Discord epoch and a bounded 22-bit sequence; production identifier constraints remain unchanged. The passing exact-head workspace test step includes this regression.
+- No Moonbyte source changes were made in this audit run; no local Cargo/PostgreSQL test is claimed. Continue with the remaining cross-domain idempotency, privacy and live Discord acceptance gates.
